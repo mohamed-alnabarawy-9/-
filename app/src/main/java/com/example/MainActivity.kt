@@ -33,7 +33,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -52,12 +55,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.core.configureAppCheck
 import com.example.data.AiIslamicRepository
+import com.example.data.IslamicStaticCatalog
 import com.example.data.SoundEngine
 import com.example.data.UserRepository
 import com.example.model.AppSection
 import com.example.model.HighlightColor
 import com.example.model.SavedCategory
 import com.example.model.UserGender
+import com.example.ui.auth.signOutUser
 import com.example.ui.screens.ConceptCorrectionScreen
 import com.example.ui.screens.DailyGrowthScreen
 import com.example.ui.screens.DailyInfoScreen
@@ -69,12 +74,14 @@ import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.NatureBackdrop
 import com.example.ui.screens.PrayersScreen
 import com.example.ui.screens.QuranScreen
+import com.example.ui.screens.RecitationTestScreen
 import com.example.ui.screens.Royal3DButton
 import com.example.ui.screens.RoyalCard
 import com.example.ui.screens.SavedVaultScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SheikhScreen
 import com.example.ui.screens.VisualTafsirScreen
+import com.example.ui.screens.VoiceQualityScreen
 import com.example.ui.theme.AldeenAlIslamiTheme
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
@@ -197,18 +204,64 @@ private fun AuthenticatedAppRoot(
         }
     }
 
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val authScope = rememberCoroutineScope()
+
     when (val pState = profileState) {
         DataUiState.Loading -> {
+            var showSlowFallbackActions by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(4_000L)
+                showSlowFallbackActions = true
+            }
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 NatureBackdrop(drawableRes = R.drawable.img_nature_mountains_sunrise)
-                RoyalCard(modifier = Modifier.padding(28.dp)) {
+                RoyalCard(modifier = Modifier.padding(24.dp)) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         CircularProgressIndicator(color = RoyalGold)
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text("جارٍ تهيئة حسابك في الدين الإسلامي...", color = BrightGold)
+                        Text(
+                            text = "جارٍ تهيئة حسابك في الدين الإسلامي...",
+                            color = BrightGold,
+                            textAlign = TextAlign.Center
+                        )
+                        if (showSlowFallbackActions) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "استغرق الاتصال بالخادم وقتاً أطول من المعتاد.",
+                                color = SoftChampagne,
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Royal3DButton(
+                                text = "المتابعة لإعداد الحساب الآن",
+                                onClick = { userVm.continueWithLocalOnboardingFallback() },
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "loading_fallback_continue_button"
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Royal3DButton(
+                                    text = "إعادة المحاولة",
+                                    goldPrimary = false,
+                                    onClick = { userVm.retryObserveProfile() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Royal3DButton(
+                                    text = "تسجيل الخروج",
+                                    goldPrimary = false,
+                                    onClick = { signOutUser(credentialManager, authScope) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -218,7 +271,37 @@ private fun AuthenticatedAppRoot(
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 NatureBackdrop(drawableRes = R.drawable.img_nature_mountains_sunrise)
                 RoyalCard(modifier = Modifier.padding(24.dp)) {
-                    Text(pState.message, color = IvoryText)
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(pState.message, color = IvoryText, textAlign = TextAlign.Center)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Royal3DButton(
+                            text = "المتابعة لإعداد الحساب الآن",
+                            onClick = { userVm.continueWithLocalOnboardingFallback() },
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "error_fallback_continue_button"
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Royal3DButton(
+                                text = "إعادة المحاولة",
+                                goldPrimary = false,
+                                onClick = { userVm.retryObserveProfile() },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Royal3DButton(
+                                text = "تغيير الحساب",
+                                goldPrimary = false,
+                                onClick = { signOutUser(credentialManager, authScope) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -376,6 +459,105 @@ private fun AuthenticatedAppRoot(
                                 onSpeakNarrator = { txt -> soundEngine.speakArabic(txt, gender) },
                                 onStopAudio = { userVm.stopRecitation() },
                                 onSaveTafsir = { title, content, ref ->
+                                    userVm.saveItemToVault(SavedCategory.QURAN, title, content, ref)
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(AppSection.RECITATION_TEST.route) {
+                            val selectedSurah by userVm.selectedSurahNumber.collectAsStateWithLifecycle()
+                            val ayahs by userVm.surahAyahs.collectAsStateWithLifecycle()
+                            val isSurahLoading by userVm.isSurahLoading.collectAsStateWithLifecycle()
+                            val isRec by soundEngine.isRecording.collectAsStateWithLifecycle()
+                            val recAmp by soundEngine.recordingAmplitude.collectAsStateWithLifecycle()
+                            val recSecs by soundEngine.recordingSeconds.collectAsStateWithLifecycle()
+                            val hasRec by soundEngine.hasRecordedAudio.collectAsStateWithLifecycle()
+                            val recState by aiVm.recitationTestState.collectAsStateWithLifecycle()
+
+                            RecitationTestScreen(
+                                selectedSurahNumber = selectedSurah,
+                                ayahs = ayahs,
+                                isSurahLoading = isSurahLoading,
+                                isRecording = isRec,
+                                recordingAmplitude = recAmp,
+                                recordingSeconds = recSecs,
+                                hasRecordedAudio = hasRec,
+                                recitationState = recState,
+                                userName = profile.displayName,
+                                gender = gender,
+                                isAmbientPlaying = isAmbientPlaying,
+                                onToggleAmbient = toggleAmbient,
+                                onSelectSurah = { userVm.loadSurah(it) },
+                                onStartRecording = { soundEngine.startVoiceRecording() },
+                                onStopRecording = { soundEngine.stopVoiceRecording(discard = false) },
+                                onPlayRecorded = { soundEngine.playRecordedAudio() },
+                                onEvaluateRecitation = { sName, sNum, rLabel, expected, audio, typed ->
+                                    aiVm.evaluateRecitation(
+                                        surahName = sName,
+                                        surahNumber = sNum,
+                                        ayahRangeLabel = rLabel,
+                                        expectedTextWithNumbers = expected,
+                                        audioBytes = audio,
+                                        typedText = typed,
+                                        userName = profile.displayName,
+                                        gender = gender
+                                    )
+                                },
+                                onSpeakText = { txt -> soundEngine.speakArabic(txt, gender) },
+                                onSaveResult = { title, content, ref ->
+                                    userVm.saveItemToVault(SavedCategory.QURAN, title, content, ref)
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(AppSection.VOICE_QUALITY.route) {
+                            val selectedSurah by userVm.selectedSurahNumber.collectAsStateWithLifecycle()
+                            val ayahs by userVm.surahAyahs.collectAsStateWithLifecycle()
+                            val isSurahLoading by userVm.isSurahLoading.collectAsStateWithLifecycle()
+                            val isRec by soundEngine.isRecording.collectAsStateWithLifecycle()
+                            val recAmp by soundEngine.recordingAmplitude.collectAsStateWithLifecycle()
+                            val recSecs by soundEngine.recordingSeconds.collectAsStateWithLifecycle()
+                            val hasRec by soundEngine.hasRecordedAudio.collectAsStateWithLifecycle()
+                            val vqState by aiVm.voiceQualityState.collectAsStateWithLifecycle()
+                            val reciter = remember(profile.preferredReciterId) {
+                                IslamicStaticCatalog.reciters.firstOrNull { it.id == profile.preferredReciterId }
+                                    ?: IslamicStaticCatalog.reciters.first()
+                            }
+
+                            VoiceQualityScreen(
+                                selectedSurahNumber = selectedSurah,
+                                ayahs = ayahs,
+                                isSurahLoading = isSurahLoading,
+                                isRecording = isRec,
+                                recordingAmplitude = recAmp,
+                                recordingSeconds = recSecs,
+                                hasRecordedAudio = hasRec,
+                                voiceQualityState = vqState,
+                                isAmbientPlaying = isAmbientPlaying,
+                                onToggleAmbient = toggleAmbient,
+                                onSelectSurah = { userVm.loadSurah(it) },
+                                onPlayReferenceAyah = { ayah ->
+                                    userVm.playAyahRecitation(ayah, reciter, autoContinue = false)
+                                },
+                                onStartRecording = { soundEngine.startVoiceRecording() },
+                                onStopRecording = { soundEngine.stopVoiceRecording(discard = false) },
+                                onPlayRecorded = { soundEngine.playRecordedAudio() },
+                                onEvaluateVoiceQuality = { sName, sNum, aNum, aText, mode, audio ->
+                                    aiVm.evaluateVoiceQuality(
+                                        surahName = sName,
+                                        surahNumber = sNum,
+                                        ayahNumber = aNum,
+                                        ayahText = aText,
+                                        mode = mode,
+                                        audioBytes = audio,
+                                        userName = profile.displayName,
+                                        gender = gender
+                                    )
+                                },
+                                onSpeakText = { txt -> soundEngine.speakArabic(txt, gender) },
+                                onSaveResult = { title, content, ref ->
                                     userVm.saveItemToVault(SavedCategory.QURAN, title, content, ref)
                                 },
                                 onBack = { navController.popBackStack() }

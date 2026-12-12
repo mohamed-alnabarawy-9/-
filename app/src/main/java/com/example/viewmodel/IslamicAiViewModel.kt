@@ -11,9 +11,12 @@ import com.example.model.DailyFactItem
 import com.example.model.DuaRecommendationResult
 import com.example.model.DuaTimingGuidance
 import com.example.model.PrayerTimeEntry
+import com.example.model.RecitationTestResult
 import com.example.model.SheikhChatMessage
 import com.example.model.UserGender
 import com.example.model.VisualTafsirScene
+import com.example.model.VoiceJudgingMode
+import com.example.model.VoiceQualityResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -334,6 +337,100 @@ class IslamicAiViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Prayer speech error", e)
                 _prayerBenefitState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر توليد الشرح الصوتي.")
+            }
+        }
+    }
+
+    // 9. Surah Memorization / Recitation Test ("التسميع للشيخ")
+    private val _recitationTestState = MutableStateFlow<AiTaskState<RecitationTestResult>>(AiTaskState.Idle)
+    val recitationTestState: StateFlow<AiTaskState<RecitationTestResult>> = _recitationTestState.asStateFlow()
+
+    fun resetRecitationTest() {
+        _recitationTestState.value = AiTaskState.Idle
+    }
+
+    fun evaluateRecitation(
+        surahName: String,
+        surahNumber: Int,
+        ayahRangeLabel: String,
+        expectedTextWithNumbers: String,
+        audioBytes: ByteArray?,
+        typedText: String?,
+        userName: String,
+        gender: UserGender
+    ) {
+        if (audioBytes == null && typedText.isNullOrBlank()) {
+            _recitationTestState.value = AiTaskState.Error("سجّل صوتك أو اكتب التسميع أولاً ليراجعه الشيخ.")
+            return
+        }
+        _recitationTestState.value = AiTaskState.Loading
+        viewModelScope.launch {
+            try {
+                val res = aiRepository.evaluateSurahRecitation(
+                    surahName = surahName,
+                    surahNumber = surahNumber,
+                    ayahRangeLabel = ayahRangeLabel,
+                    expectedTextWithNumbers = expectedTextWithNumbers,
+                    audioBytes = audioBytes,
+                    typedText = typedText,
+                    userName = userName,
+                    gender = gender
+                )
+                _recitationTestState.value = AiTaskState.Success(res)
+            } catch (e: TimeoutCancellationException) {
+                _recitationTestState.value = AiTaskState.Error("انتهت مهلة تحليل التسميع، حاول مجدداً.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Recitation evaluation error", e)
+                _recitationTestState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر تقييم التسميع.")
+            }
+        }
+    }
+
+    // 10. Voice & Recitation Quality ("الصوت والجودة": Tajweed / Tarteel / Both / Maqamat)
+    private val _voiceQualityState = MutableStateFlow<AiTaskState<VoiceQualityResult>>(AiTaskState.Idle)
+    val voiceQualityState: StateFlow<AiTaskState<VoiceQualityResult>> = _voiceQualityState.asStateFlow()
+
+    fun resetVoiceQuality() {
+        _voiceQualityState.value = AiTaskState.Idle
+    }
+
+    fun evaluateVoiceQuality(
+        surahName: String,
+        surahNumber: Int,
+        ayahNumber: Int,
+        ayahText: String,
+        mode: VoiceJudgingMode,
+        audioBytes: ByteArray?,
+        userName: String,
+        gender: UserGender
+    ) {
+        if (audioBytes == null || audioBytes.size < 200) {
+            _voiceQualityState.value = AiTaskState.Error("يرجى تسجيل تلاوتك للآية أولاً ليتمكن المحكّم من تقييم الصوت والجودة.")
+            return
+        }
+        _voiceQualityState.value = AiTaskState.Loading
+        viewModelScope.launch {
+            try {
+                val res = aiRepository.evaluateAyahVoiceQuality(
+                    surahName = surahName,
+                    surahNumber = surahNumber,
+                    ayahNumber = ayahNumber,
+                    ayahText = ayahText,
+                    mode = mode,
+                    audioBytes = audioBytes,
+                    userName = userName,
+                    gender = gender
+                )
+                _voiceQualityState.value = AiTaskState.Success(res)
+            } catch (e: TimeoutCancellationException) {
+                _voiceQualityState.value = AiTaskState.Error("انتهت مهلة تحليل التلاوة، أعد المحاولة.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Voice quality evaluation error", e)
+                _voiceQualityState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر تقييم الصوت والجودة.")
             }
         }
     }

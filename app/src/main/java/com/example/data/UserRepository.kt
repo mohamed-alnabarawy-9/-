@@ -43,6 +43,19 @@ class UserRepository(
     fun observeProfile(userId: String): Flow<UserProfile?> = flow {
         require(userId.isNotBlank())
         val docRef = db.collection("users").document(userId)
+        try {
+            val cached = docRef.get(com.google.firebase.firestore.Source.CACHE).await()
+            if (cached.exists()) {
+                emit(
+                    cached.toObject(
+                        UserProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                )
+            }
+        } catch (_: Exception) {
+            // Cache miss is expected on first login; fall through to real-time snapshot listener
+        }
         emitAll(
             docRef.snapshots()
                 .map { snapshot ->

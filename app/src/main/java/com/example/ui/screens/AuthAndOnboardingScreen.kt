@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GpsFixed
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -97,9 +97,10 @@ fun GoogleAuthGateScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var autoSignInJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
+        autoSignInJob = attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
             onAuthSuccess = onAuthSuccess,
@@ -190,6 +191,7 @@ fun GoogleAuthGateScreen(
                         icon = Icons.Filled.AccountCircle,
                         testTag = "google_signin_button",
                         onClick = {
+                            autoSignInJob?.cancel()
                             isLoading = true
                             errorMsg = null
                             onGoogleSignInClicked(
@@ -519,7 +521,7 @@ fun FirstTimeOnboardingScreen(
                     subtitle = "أوافق على تشغيل صوت المياه والمطر والعصافير الهادئ تلقائياً.",
                     checked = ambientEnabled,
                     onCheckedChange = { ambientEnabled = it },
-                    icon = Icons.Filled.VolumeUp
+                    icon = Icons.AutoMirrored.Filled.VolumeUp
                 )
             }
 

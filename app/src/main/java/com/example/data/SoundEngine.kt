@@ -6,6 +6,8 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -15,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,6 +41,10 @@ class SoundEngine(context: Context) {
     private var ttsReady = false
     private var currentGender = UserGender.MALE
 
+    private var mediaRecorder: MediaRecorder? = null
+    private var recordMeterJob: Job? = null
+    private val recordedAudioFile = java.io.File(appContext.cacheDir, "recitation_capture.m4a")
+
     private val _isAmbientPlaying = MutableStateFlow(false)
     val isAmbientPlaying: StateFlow<Boolean> = _isAmbientPlaying.asStateFlow()
 
@@ -46,6 +53,18 @@ class SoundEngine(context: Context) {
 
     private val _isAudioStreaming = MutableStateFlow(false)
     val isAudioStreaming: StateFlow<Boolean> = _isAudioStreaming.asStateFlow()
+
+    private val _isRecording = MutableStateFlow(false)
+    val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
+
+    private val _recordingAmplitude = MutableStateFlow(0f)
+    val recordingAmplitude: StateFlow<Float> = _recordingAmplitude.asStateFlow()
+
+    private val _recordingSeconds = MutableStateFlow(0)
+    val recordingSeconds: StateFlow<Int> = _recordingSeconds.asStateFlow()
+
+    private val _hasRecordedAudio = MutableStateFlow(false)
+    val hasRecordedAudio: StateFlow<Boolean> = _hasRecordedAudio.asStateFlow()
 
     init {
         initTts()
@@ -56,10 +75,10 @@ class SoundEngine(context: Context) {
             tts = TextToSpeech(appContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     val engine = tts ?: return@TextToSpeech
-                    val arabicSa = Locale("ar", "SA")
+                    val arabicSa = Locale.forLanguageTag("ar-SA")
                     val res = engine.setLanguage(arabicSa)
                     if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        engine.setLanguage(Locale("ar"))
+                        engine.setLanguage(Locale.forLanguageTag("ar"))
                     }
                     applyGenderVoice(currentGender)
                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -326,7 +345,109 @@ class SoundEngine(context: Context) {
         _isAudioStreaming.value = false
     }
 
+    fun startVoiceRecording(): Boolean {
+        stopAudioStream()
+        stopSpeaking()
+        stopVoiceRecording(discard = true)
+        return try {
+            if (recordedAudioFile.exists()) recordedAudioFile.delete()
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(appContext)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            recorder.apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioEncodingBitRate(128000)
+                setAudioSamplingRate(44100)
+                setOutputFile(recordedAudioFile.absolutePath)
+                prepare()
+                start()
+            }
+            mediaRecorder = recorder
+            _isRecording.value = true
+            _hasRecordedAudio.value = false
+            _recordingSeconds.value = 0
+            _recordingAmplitude.value = 0f
+
+            val startMs = System.currentTimeMillis()
+            recordMeterJob = scope.launch {
+                while (isActive && _isRecording.value) {
+                    val amp = try {
+                        mediaRecorder?.maxAmplitude ?: 0
+                    } catch (_: Exception) {
+                        0
+                    }
+                    _recordingAmplitude.value = (amp / 18000f).coerceIn(0.05f, 1f)
+                    _recordingSeconds.value = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
+                    delay(70)
+                }
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start voice recording", e)
+            stopVoiceRecording(discard = true)
+            false
+        }
+    }
+
+    fun stopVoiceRecording(discard: Boolean = false): ByteArray? {
+        recordMeterJob?.cancel()
+        recordMeterJob = null
+        val rec = mediaRecorder
+        mediaRecorder = null
+        _isRecording.value = false
+        _recordingAmplitude.value = 0f
+
+        if (rec != null) {
+            try {
+                rec.stop()
+            } catch (e: Exception) {
+                Log.w(TAG, "MediaRecorder stop warning: ${e.message}")
+            }
+            try {
+                rec.release()
+            } catch (_: Exception) {
+            }
+        }
+        if (discard) {
+            if (recordedAudioFile.exists()) recordedAudioFile.delete()
+            _hasRecordedAudio.value = false
+            return null
+        }
+        return try {
+            if (recordedAudioFile.exists() && recordedAudioFile.length() > 200) {
+                _hasRecordedAudio.value = true
+                recordedAudioFile.readBytes()
+            } else {
+                _hasRecordedAudio.value = false
+                null
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read recorded audio bytes", e)
+            _hasRecordedAudio.value = false
+            null
+        }
+    }
+
+    fun getLastRecordedAudioBytes(): ByteArray? = try {
+        if (recordedAudioFile.exists() && recordedAudioFile.length() > 200) {
+            recordedAudioFile.readBytes()
+        } else null
+    } catch (_: Exception) {
+        null
+    }
+
+    fun playRecordedAudio() {
+        if (!recordedAudioFile.exists() || recordedAudioFile.length() < 200) return
+        playAudioUrl(url = recordedAudioFile.absolutePath)
+    }
+
     fun release() {
+        stopVoiceRecording(discard = true)
         stopAmbientNatureSound()
         stopAudioStream()
         stopSpeaking()

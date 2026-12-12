@@ -244,6 +244,50 @@ data class SheikhChatMessage(
     val isOutOfScopeWarning: Boolean = false
 )
 
+enum class VoiceJudgingMode(val titleAr: String, val subtitleAr: String) {
+    TAJWEED("التجويد", "أحكام النون والميم والمدود والقلقلة ومخارج الحروف"),
+    TARTEEL("الترتيل", "التأني، وضوح الحروف، الوقف والابتداء، وتوازن النفس"),
+    TAJWEED_AND_TARTEEL("التجويد والترتيل", "تحكيم شامل لأحكام التجويد وجمال الترتيل والوقف"),
+    MAQAMAT("المقامات", "تحليل المقام الصوتي (البياتي، الرست، الحجاز، الصبا) وجودة الأداء")
+}
+
+data class RecitationMistake(
+    val ayahNumber: Int,
+    val expectedText: String,
+    val userSaidText: String,
+    val correctionNote: String
+)
+
+data class RecitationTestResult(
+    val surahName: String,
+    val ayahRangeLabel: String,
+    val overallScore: Int,
+    val gradeLabel: String,
+    val transcribedRecitation: String,
+    val correctCount: Int,
+    val mistakesCount: Int,
+    val mistakes: List<RecitationMistake>,
+    val sheikhFeedback: String
+)
+
+data class VoiceQualityMistake(
+    val locationInAyah: String,
+    val ruleOrAspect: String,
+    val issueDescription: String,
+    val howToFix: String
+)
+
+data class VoiceQualityResult(
+    val surahName: String,
+    val ayahNumber: Int,
+    val mode: VoiceJudgingMode,
+    val overallScore: Int,
+    val detectedMaqamOrStyle: String,
+    val strengths: List<String>,
+    val mistakes: List<VoiceQualityMistake>,
+    val expertAdvice: String
+)
+
 enum class AppSection(
     val route: String,
     val titleAr: String,
@@ -251,6 +295,8 @@ enum class AppSection(
 ) {
     QURAN("quran", "القرآن الكريم", "تلاوة المصحف الشريف بأعذب الأصوات وتقليب الصفحات وتمييز الآيات"),
     VISUAL_TAFSIR("visual_tafsir", "التفسير المرئي", "مشاهد قصصية متتابعة تحاكي الآيات أثناء تلاوتها بأدب شرعي"),
+    RECITATION_TEST("recitation_test", "التسميع للشيخ", "اختر السورة وسمّع بصوتك للشيخ الذكي مع تصحيح فوري لحفظك"),
+    VOICE_QUALITY("voice_quality", "الصوت والجودة", "اختر الآية وسمّعها لتحكيم التجويد والترتيل والمقامات وتقييم الأداء"),
     CONCEPT_CORRECTION("concept_correction", "تصحيح المفاهيم", "مراجعة العادات اليومية وتصويب الأخطاء الشائعة بالدليل الصحيح"),
     DAILY_INFO("daily_info", "المعلومة اليومية", "ثلاث معلومات إيمانية متجددة كل ليلة بأجرها ودليلها"),
     SHEIKH("sheikh", "قسم الشيخ", "اسأل في أمور الدين واحصل على شرح علمي موثق وميسّر"),

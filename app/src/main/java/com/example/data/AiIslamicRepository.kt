@@ -7,9 +7,14 @@ import com.example.model.DialogueBubble
 import com.example.model.DuaRecommendationResult
 import com.example.model.DuaTimingGuidance
 import com.example.model.PrayerTimeEntry
+import com.example.model.RecitationMistake
+import com.example.model.RecitationTestResult
 import com.example.model.RecommendedDua
 import com.example.model.UserGender
 import com.example.model.VisualTafsirScene
+import com.example.model.VoiceJudgingMode
+import com.example.model.VoiceQualityMistake
+import com.example.model.VoiceQualityResult
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -668,5 +673,226 @@ class AiIslamicRepository {
         return sb.toString().ifBlank {
             "يا $call، الصلاة هي الصلة الوثيقة بين العبد وربه، وفي كل ركعة منها شفاء للروح وطمأنينة للقلب."
         }
+    }
+
+    // 9. Surah Memorization / Recitation Test ("التسميع للشيخ")
+    private val recitationTestSchema = Schema.obj(
+        properties = mapOf(
+            "overallScore" to Schema.integer(description = "درجة التسميع من 0 إلى 100"),
+            "gradeLabel" to Schema.string(description = "التقدير مثل: ممتاز حفظ متقن، جيد جداً، يحتاج مراجعة"),
+            "transcribedRecitation" to Schema.string(description = "النص الذي تلاه المستخدم فعلياً كما سُمع"),
+            "correctCount" to Schema.integer(description = "عدد المواضع أو الكلمات الصحيحة تقريباً"),
+            "mistakesCount" to Schema.integer(description = "عدد الأخطاء أو النقص أو الزيادة"),
+            "mistakes" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "ayahNumber" to Schema.integer(description = "رقم الآية التي وقع فيها الخطأ"),
+                        "expectedText" to Schema.string(description = "النص القرآني الصحيح"),
+                        "userSaidText" to Schema.string(description = "ما قرأه المستخدم أو الموضع الناقص"),
+                        "correctionNote" to Schema.string(description = "توضيح الشيخ للخطأ وطريقة تثبيته")
+                    )
+                )
+            ),
+            "sheikhFeedback" to Schema.string(description = "توجيه ختامي وقور ومشجع من الشيخ حول مستوى التسميع وما ينبغي مراجعته")
+        )
+    )
+
+    private fun recitationConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = recitationTestSchema
+        maxOutputTokens = 8192
+        thinkingConfig = thinkingConfig { thinkingLevel = level }
+    }
+
+    private val primaryRecitationModel by lazy {
+        Firebase.ai.generativeModel(PRIMARY_MODEL, generationConfig = recitationConfig(ThinkingLevel.LOW))
+    }
+    private val fallbackRecitationModel by lazy {
+        Firebase.ai.generativeModel(FALLBACK_MODEL, generationConfig = recitationConfig(ThinkingLevel.MINIMAL))
+    }
+
+    suspend fun evaluateSurahRecitation(
+        surahName: String,
+        surahNumber: Int,
+        ayahRangeLabel: String,
+        expectedTextWithNumbers: String,
+        audioBytes: ByteArray?,
+        typedText: String?,
+        userName: String,
+        gender: UserGender
+    ): RecitationTestResult {
+        if (audioBytes != null && audioBytes.size >= 18 * 1024 * 1024) {
+            throw IllegalArgumentException("حجم التسجيل الصوتي كبير جداً، يُرجى التسميع في مقاطع أقصر.")
+        }
+        val tone = if (gender == UserGender.MALE) "خاطب الأخ $userName بصيغة المذكر الوقورة" else "خاطب الأخت $userName بصيغة المؤنث الوقورة"
+        val promptText = """
+            أنت الشيخ المحفّظ المتقن في تطبيق "الدين الإسلامي".
+            يقوم $tone بتسميع غيبي من سورة $surahName (رقم $surahNumber) — $ayahRangeLabel.
+            النص القرآني الصحيح المرجعي:
+            $expectedTextWithNumbers
+
+            ${if (!typedText.isNullOrBlank()) "نص التسميع المكتوب من المستخدم (إن وُجد):\n\"$typedText\"\n" else ""}
+            المطلوب بدقة عالية:
+            1. ${if (audioBytes != null) "استمع إلى التلاوة الصوتية المرفقة كلمة بكلمة، واستخرج ما قرأه المستخدم بدقة في transcribedRecitation." else "قارن ما كتبه المستخدم بالنص القرآني المرجعي كلمة بكلمة."}
+            2. افحص كل آية وكلمة: هل هناك كلمة ناقصة، زائدة، مبدلة، أو لحن جلي يغير الإعراب أو المعنى، أو توقف غير مكتمل.
+            3. إذا كان الصوت غير واضح أو صامتاً أو لا يحتوي على قراءة للآيات المطلوبة، وضّح ذلك بأمانة في النتيجة واذكر النقص بدقة ولا تجامل على حساب النص القرآني.
+            4. أعطِ الدرجة العادلة (0-100) والتقدير وقائمة الأخطاء التفصيلية وتوجيه الشيخ الختامي المشجّع.
+        """.trimIndent()
+
+        val multimodalContent = content {
+            if (audioBytes != null) {
+                inlineData(audioBytes, "audio/mp4")
+            }
+            text(promptText)
+        }
+
+        val jsonStr = runWithFallback(primaryRecitationModel, fallbackRecitationModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(multimodalContent).collect { sb.append(it.text.orEmpty()) }
+            sb.toString()
+        }
+        val root = JSONObject(jsonStr)
+        val arr = root.optJSONArray("mistakes")
+        val mistakes = if (arr != null) {
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                RecitationMistake(
+                    ayahNumber = o.optInt("ayahNumber", 1),
+                    expectedText = o.optString("expectedText", ""),
+                    userSaidText = o.optString("userSaidText", ""),
+                    correctionNote = o.optString("correctionNote", "")
+                )
+            }
+        } else emptyList()
+
+        return RecitationTestResult(
+            surahName = surahName,
+            ayahRangeLabel = ayahRangeLabel,
+            overallScore = root.optInt("overallScore", 0).coerceIn(0, 100),
+            gradeLabel = root.optString("gradeLabel", "تقييم التسميع"),
+            transcribedRecitation = root.optString("transcribedRecitation", typedText.orEmpty()),
+            correctCount = root.optInt("correctCount", 0),
+            mistakesCount = root.optInt("mistakesCount", mistakes.size),
+            mistakes = mistakes,
+            sheikhFeedback = root.optString("sheikhFeedback", "")
+        )
+    }
+
+    // 10. Voice & Recitation Quality Evaluation ("الصوت والجودة": Tajweed / Tarteel / Both / Maqamat)
+    private val voiceQualitySchema = Schema.obj(
+        properties = mapOf(
+            "overallScore" to Schema.integer(description = "التقييم الإجمالي للأداء من 0 إلى 100"),
+            "detectedMaqamOrStyle" to Schema.string(description = "المقام الصوتي الملاحظ أو وصف الأداء وطابع الترتيل"),
+            "strengths" to Schema.array(
+                items = Schema.string(),
+                description = "نقاط القوة والإتقان في التلاوة"
+            ),
+            "mistakes" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "locationInAyah" to Schema.string(description = "الكلمة أو الموضع في الآية"),
+                        "ruleOrAspect" to Schema.string(description = "الحكم التجويدي أو جانب الترتيل أو المقام"),
+                        "issueDescription" to Schema.string(description = "وصف دقيق للملاحظة أو الخطأ المسموع"),
+                        "howToFix" to Schema.string(description = "كيف يصحح القارئ هذا الموضع عملياً")
+                    )
+                )
+            ),
+            "expertAdvice" to Schema.string(description = "نصيحة خبير الإقراء والمقامات لتحسين جودة الصوت والأداء")
+        )
+    )
+
+    private fun voiceQualityConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = voiceQualitySchema
+        maxOutputTokens = 8192
+        thinkingConfig = thinkingConfig { thinkingLevel = level }
+    }
+
+    private val primaryVoiceQualityModel by lazy {
+        Firebase.ai.generativeModel(PRIMARY_MODEL, generationConfig = voiceQualityConfig(ThinkingLevel.LOW))
+    }
+    private val fallbackVoiceQualityModel by lazy {
+        Firebase.ai.generativeModel(FALLBACK_MODEL, generationConfig = voiceQualityConfig(ThinkingLevel.MINIMAL))
+    }
+
+    suspend fun evaluateAyahVoiceQuality(
+        surahName: String,
+        surahNumber: Int,
+        ayahNumber: Int,
+        ayahText: String,
+        mode: VoiceJudgingMode,
+        audioBytes: ByteArray,
+        userName: String,
+        gender: UserGender
+    ): VoiceQualityResult {
+        if (audioBytes.size >= 18 * 1024 * 1024) {
+            throw IllegalArgumentException("حجم التسجيل الصوتي كبير جداً.")
+        }
+        val tone = if (gender == UserGender.MALE) "خاطب القارئ الأخ $userName بصيغة المذكر" else "خاطب القارئة الأخت $userName بصيغة المؤنث"
+        val modeFocus = when (mode) {
+            VoiceJudgingMode.TAJWEED ->
+                "التحكيم في (التجويد فقط): دقّق في مخارج الحروف وصفاتها، الغنة بمقدار حركتين، أحكام النون الساكنة والتنوين والميم الساكنة، المدود الطبيعية والفرعية، القلقلة، التفخيم والترقيق."
+            VoiceJudgingMode.TARTEEL ->
+                "التحكيم في (الترتيل فقط): دقّق في التمهّل والتؤدة، وضوح النطق، حسن الوقف والابتداء، توازن النفس، والخشوع وتجنّب العجلة."
+            VoiceJudgingMode.TAJWEED_AND_TARTEEL ->
+                "التحكيم الشامل في (التجويد والترتيل معاً): قيّم أحكام التجويد ومخارج الحروف جنباً إلى جنب مع جودة الترتيل والوقف والابتداء وتدبر المعنى."
+            VoiceJudgingMode.MAQAMAT ->
+                "التحكيم في (المقامات الصوتية وجودة الصوت): حدد المقام الصوتي الغالب (البياتي، الرست، الصبا، الحجاز، السيكاه، النهاوند، العجم، إلخ) أو الخلط بينها، وقيّم ثبات الطبقة الصوتية، سلاسة الانتقالات، التحكم في النفس، وحسن توظيف النبرة لمعنى الآية."
+        }
+
+        val promptText = """
+            أنت شيخ مُقْرئ وخبير في علم التجويد والترتيل والمقامات الصوتية في تطبيق "الدين الإسلامي".
+            $tone.
+            الآية المختارة: سورة $surahName (رقم $surahNumber)، الآية ($ayahNumber):
+            "$ayahText"
+
+            معيار التحكيم المختار: ${mode.titleAr}
+            $modeFocus
+
+            استمع بدقة عالية للتسجيل الصوتي المرفق للآية، ثم قدّم تحكيماً احترافياً عالي الدقة:
+            1. إذا كان الصوت غير مطابق للآية أو صامتاً أو مشوشاً جداً، نبّه بأمانة ولا تخترع مجاملة.
+            2. حدد نقاط القوة الحقيقية والأخطاء أو الملاحظات المحددة مع ذكر موضعها من الآية والحكم وكيفية تصحيحها عملياً.
+            3. قدّم نصيحة عملية راقية لرفع جودة الصوت والأداء.
+        """.trimIndent()
+
+        val multimodalContent = content {
+            inlineData(audioBytes, "audio/mp4")
+            text(promptText)
+        }
+
+        val jsonStr = runWithFallback(primaryVoiceQualityModel, fallbackVoiceQualityModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(multimodalContent).collect { sb.append(it.text.orEmpty()) }
+            sb.toString()
+        }
+        val root = JSONObject(jsonStr)
+        val strengthsArr = root.optJSONArray("strengths")
+        val strengths = if (strengthsArr != null) {
+            (0 until strengthsArr.length()).map { strengthsArr.getString(it) }
+        } else emptyList()
+
+        val mistakesArr = root.optJSONArray("mistakes")
+        val mistakes = if (mistakesArr != null) {
+            (0 until mistakesArr.length()).map { i ->
+                val o = mistakesArr.getJSONObject(i)
+                VoiceQualityMistake(
+                    locationInAyah = o.optString("locationInAyah", ""),
+                    ruleOrAspect = o.optString("ruleOrAspect", mode.titleAr),
+                    issueDescription = o.optString("issueDescription", ""),
+                    howToFix = o.optString("howToFix", "")
+                )
+            }
+        } else emptyList()
+
+        return VoiceQualityResult(
+            surahName = surahName,
+            ayahNumber = ayahNumber,
+            mode = mode,
+            overallScore = root.optInt("overallScore", 0).coerceIn(0, 100),
+            detectedMaqamOrStyle = root.optString("detectedMaqamOrStyle", mode.titleAr),
+            strengths = strengths,
+            mistakes = mistakes,
+            expertAdvice = root.optString("expertAdvice", "")
+        )
     }
 }

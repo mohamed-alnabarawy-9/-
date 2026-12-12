@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -29,8 +30,9 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Settings
@@ -228,7 +230,7 @@ fun HomeDashboardScreen(
                 }
             }
 
-            // Symmetric Right & Left 3D Tiles (5 rows x 2 columns)
+            // Symmetric Right & Left 3D Tiles (6 rows x 2 columns)
             items(sectionPairs) { rowSections ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -262,7 +264,9 @@ fun HomeDashboardScreen(
 private fun sectionIcon(section: AppSection): ImageVector = when (section) {
     AppSection.QURAN -> Icons.AutoMirrored.Filled.MenuBook
     AppSection.VISUAL_TAFSIR -> Icons.Filled.AutoAwesome
-    AppSection.CONCEPT_CORRECTION -> Icons.Filled.FactCheck
+    AppSection.RECITATION_TEST -> Icons.Filled.Mic
+    AppSection.VOICE_QUALITY -> Icons.Filled.GraphicEq
+    AppSection.CONCEPT_CORRECTION -> Icons.AutoMirrored.Filled.FactCheck
     AppSection.DAILY_INFO -> Icons.Filled.Lightbulb
     AppSection.SHEIKH -> Icons.Filled.RecordVoiceOver
     AppSection.HADITH -> Icons.Filled.TheaterComedy
