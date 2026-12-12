@@ -4,7 +4,11 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -34,7 +38,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -64,10 +71,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -86,19 +96,27 @@ import com.example.model.VoiceJudgingMode
 import com.example.model.VoiceQualityResult
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
+import com.example.ui.theme.CreamParchment
 import com.example.ui.theme.DeepBronzeGold
 import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldCardElevated
+import com.example.ui.theme.EmeraldDarkText
+import com.example.ui.theme.EmeraldDeep
+import com.example.ui.theme.EmeraldSurface
+import com.example.ui.theme.EmeraldVelvet
 import com.example.ui.theme.ErrorCrimson
+import com.example.ui.theme.GoldHighlight
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSandText
-import com.example.ui.theme.ObsidianBlack
-import com.example.ui.theme.OnyxElevated
-import com.example.ui.theme.OnyxSurface
-import com.example.ui.theme.RoyalCharcoal
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.SoftChampagne
+import com.example.ui.theme.WarmGoldPanel
 import com.example.viewmodel.AiTaskState
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 
 @Composable
@@ -172,17 +190,60 @@ fun RecitationTestScreen(
     }
     val rangeLabel = "من الآية $startAyah إلى الآية $safeEnd"
 
+    val activeStage = when {
+        recitationState is AiTaskState.Success -> 5
+        recitationState is AiTaskState.Loading -> 4
+        hasRecordedAudio && capturedAudioBytes != null -> 3
+        isRecording -> 3
+        ayahs.isNotEmpty() -> 2
+        else -> 1
+    }
+
+    fun triggerRecordToggle() {
+        if (isRecording) {
+            val bytes = onStopRecording()
+            capturedAudioBytes = bytes
+            if (bytes != null && targetAyahs.isNotEmpty()) {
+                val expected = targetAyahs.joinToString("\n") { "(${it.ayahNumber}) ${it.text}" }
+                onEvaluateRecitation(
+                    currentSurah.nameAr,
+                    currentSurah.number,
+                    rangeLabel,
+                    expected,
+                    bytes,
+                    typedFallback.ifBlank { null }
+                )
+            }
+        } else {
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasPerm) {
+                permissionMessage = null
+                if (!onStartRecording()) {
+                    permissionMessage = "تعذّر تشغيل الميكروفون."
+                }
+            } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        NatureBackdrop(drawableRes = R.drawable.img_bg_mushaf_sanctuary)
+        EmeraldIslamicBackdrop(
+            overlayImageRes = R.drawable.img_bg_mushaf_sanctuary,
+            overlayAlpha = 0.16f
+        )
 
         Column(modifier = Modifier.fillMaxSize()) {
             DistinctSectionTopBar(
-                title = "حلقة التسميع للشيخ",
-                subtitle = "اختبر حفظك بصوتك مع تصحيح فوري دقيق",
-                accentColor = EmeraldBright,
+                title = "التسميع",
+                subtitle = "سمّع للشيخ غيباً مع التحقق الدقيق كلمة بكلمة",
+                accentColor = BrightGold,
                 onBack = onBack,
                 trailingContent = {
-                    Icon(Icons.Filled.Mic, contentDescription = null, tint = EmeraldBright, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Filled.Mic, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
                 }
             )
 
@@ -190,49 +251,85 @@ fun RecitationTestScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding(),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // 1. Surah & Ayah Range Selector
+                // 1. Center Ornate Cream Parchment Frame with Gold Mic Emblem (matching c6efe101.jpeg)
                 item {
-                    RoyalCard(borderColor = RoyalGold) {
+                    OrnateParchmentCard(
+                        backgroundColor = CreamParchment,
+                        borderColor = RoyalGold,
+                        contentPadding = PaddingValues(16.dp)
+                    ) {
+                        // Top Microphone Emblem flanked by golden divider
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "اختر السورة للتسميع",
-                                    style = MaterialTheme.typography.labelLarge.copy(color = MutedSandText)
-                                )
-                                Text(
-                                    text = "سورة ${currentSurah.nameAr} (${currentSurah.ayahCount} آية)",
-                                    style = MaterialTheme.typography.headlineMedium.copy(
-                                        fontFamily = AmiriFontFamily,
-                                        color = BrightGold,
-                                        fontWeight = FontWeight.Bold
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(1.dp)
+                                    .background(Brush.horizontalGradient(listOf(Color.Transparent, DeepBronzeGold)))
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = WarmGoldPanel,
+                                border = BorderStroke(1.3.dp, DeepBronzeGold),
+                                modifier = Modifier
+                                    .padding(horizontal = 10.dp)
+                                    .size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Mic,
+                                        contentDescription = "حلقة التسميع",
+                                        tint = EmeraldDarkText,
+                                        modifier = Modifier.size(21.dp)
                                     )
-                                )
+                                }
                             }
-                            Royal3DButton(
-                                text = "تغيير السورة",
-                                onClick = { showSurahPicker = true },
-                                modifier = Modifier.width(136.dp),
-                                goldPrimary = false,
-                                testTag = "recitation_pick_surah_button"
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(1.dp)
+                                    .background(Brush.horizontalGradient(listOf(DeepBronzeGold, Color.Transparent)))
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = "سورة ${currentSurah.nameAr} • ${currentSurah.ayahCount} آية",
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontFamily = AmiriFontFamily,
+                                color = EmeraldDarkText,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "نطاق التسميع: $rangeLabel",
+                            color = DeepBronzeGold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
 
                         if (isSurahLoading) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                CircularProgressIndicator(color = RoyalGold, modifier = Modifier.size(18.dp))
-                                Text("جارٍ تحميل آيات السورة...", color = SoftChampagne, fontSize = 13.sp)
+                                CircularProgressIndicator(color = EmeraldAccent, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("جارٍ تحميل آيات السورة...", color = EmeraldDarkText, fontSize = 13.sp)
                             }
                         } else if (ayahs.isNotEmpty()) {
                             val maxAyah = ayahs.size
@@ -256,7 +353,7 @@ fun RecitationTestScreen(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -267,28 +364,32 @@ fun RecitationTestScreen(
                                     Icon(
                                         imageVector = if (hideQuranText) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                                         contentDescription = null,
-                                        tint = BrightGold,
+                                        tint = EmeraldAccent,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("وضع الحفظ (إخفاء الآيات)", color = IvoryText, fontSize = 13.sp)
+                                    Text(
+                                        text = "وضع الحفظ (إخفاء الآيات)",
+                                        color = EmeraldDarkText,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp
+                                    )
                                 }
                                 Switch(
                                     checked = hideQuranText,
                                     onCheckedChange = { hideQuranText = it },
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = ObsidianBlack,
-                                        checkedTrackColor = RoyalGold
+                                        checkedThumbColor = CreamParchment,
+                                        checkedTrackColor = EmeraldAccent
                                     )
                                 )
                             }
 
                             if (!hideQuranText || showFirstWordHint) {
-                                Spacer(modifier = Modifier.height(8.dp))
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = OnyxElevated,
-                                    border = BorderStroke(0.9.dp, DeepBronzeGold),
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    border = BorderStroke(0.9.dp, RoyalGold),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(12.dp)) {
@@ -304,144 +405,149 @@ fun RecitationTestScreen(
                                                 fontFamily = AmiriFontFamily,
                                                 fontSize = 19.sp,
                                                 lineHeight = 32.sp,
-                                                color = SoftChampagne
+                                                color = EmeraldDarkText
                                             )
                                         }
                                     }
                                 }
                             } else {
-                                TextButton(onClick = { showFirstWordHint = true }) {
-                                    Text("إظهار تلميح بأول كل آية", color = RoyalGold, fontSize = 12.5.sp)
+                                TextButton(
+                                    onClick = { showFirstWordHint = true },
+                                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                                ) {
+                                    Text("إظهار تلميح بأول كل آية", color = EmeraldAccent, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                                 }
                             }
                         }
-                    }
-                }
 
-                // 2. Live Voice Recorder Studio
-                item {
-                    RoyalCard(borderColor = if (isRecording) EmeraldBright else RoyalGold) {
-                        Text(
-                            text = "تسميع مباشر للشيخ الذكي",
-                            style = MaterialTheme.typography.titleLarge.copy(color = BrightGold)
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "اضغط على الميكروفون وسمّع $rangeLabel من سورة ${currentSurah.nameAr} بوضوح.",
-                            style = MaterialTheme.typography.bodyMedium.copy(color = MutedSandText)
-                        )
+                        Spacer(modifier = Modifier.height(8.dp))
 
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        AudioWaveformStudioBox(
-                            isRecording = isRecording,
-                            amplitude = recordingAmplitude,
-                            seconds = recordingSeconds,
-                            hasRecorded = hasRecordedAudio && capturedAudioBytes != null
-                        )
+                        // Live Microphone Studio Waveform inside Parchment
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = EmeraldVelvet,
+                            border = BorderStroke(1.1.dp, if (isRecording) EmeraldBright else RoyalGold),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            AudioWaveformStudioBox(
+                                isRecording = isRecording,
+                                amplitude = recordingAmplitude,
+                                seconds = recordingSeconds,
+                                hasRecorded = hasRecordedAudio && capturedAudioBytes != null
+                            )
+                        }
 
                         if (permissionMessage != null) {
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(permissionMessage.orEmpty(), color = ErrorCrimson, fontSize = 12.5.sp)
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
 
-                        Royal3DButton(
-                            text = if (isRecording) "إيقاف التسميع ومراجعته الآن" else "ابدأ التسميع للشيخ بالميكروفون",
-                            icon = if (isRecording) Icons.Filled.Stop else Icons.Filled.Mic,
-                            goldPrimary = !isRecording,
-                            testTag = "recitation_record_button",
-                            onClick = {
-                                if (isRecording) {
-                                    val bytes = onStopRecording()
-                                    capturedAudioBytes = bytes
-                                    if (bytes != null && targetAyahs.isNotEmpty()) {
-                                        val expected = targetAyahs.joinToString("\n") { "(${it.ayahNumber}) ${it.text}" }
-                                        onEvaluateRecitation(
-                                            currentSurah.nameAr,
-                                            currentSurah.number,
-                                            rangeLabel,
-                                            expected,
-                                            bytes,
-                                            typedFallback.ifBlank { null }
-                                        )
-                                    }
-                                } else {
-                                    val hasPerm = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.RECORD_AUDIO
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (hasPerm) {
-                                        permissionMessage = null
-                                        val ok = onStartRecording()
-                                        if (!ok) {
-                                            permissionMessage = "تعذّر تشغيل الميكروفون."
-                                        }
-                                    } else {
-                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        if (hasRecordedAudio && capturedAudioBytes != null && !isRecording) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Royal3DButton(
-                                    text = "استمع لتسجيلي",
-                                    icon = Icons.Filled.PlayArrow,
-                                    goldPrimary = false,
-                                    onClick = onPlayRecorded,
-                                    modifier = Modifier.weight(1f),
-                                    testTag = "recitation_play_own_button"
-                                )
-                                Royal3DButton(
-                                    text = "إعادة التحكيم",
-                                    icon = Icons.Filled.CheckCircle,
-                                    goldPrimary = true,
-                                    onClick = {
-                                        val expected = targetAyahs.joinToString("\n") { "(${it.ayahNumber}) ${it.text}" }
-                                        onEvaluateRecitation(
-                                            currentSurah.nameAr,
-                                            currentSurah.number,
-                                            rangeLabel,
-                                            expected,
-                                            capturedAudioBytes,
-                                            typedFallback.ifBlank { null }
-                                        )
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    testTag = "recitation_recheck_button"
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
                         OutlinedTextField(
                             value = typedFallback,
                             onValueChange = { typedFallback = it },
-                            label = { Text("أو اكتب ما تحفظه نصياً (اختياري)", color = MutedSandText) },
-                            placeholder = { Text("اكتب الآيات هنا إذا تعذّر استخدام الميكروفون...", color = MutedSandText.copy(alpha = 0.6f)) },
+                            label = { Text("أو اكتب ما تحفظه نصياً (اختياري)", color = EmeraldDarkText.copy(alpha = 0.7f)) },
+                            placeholder = { Text("اكتب الآيات هنا لتصحيحها بالرسم العثماني...", color = EmeraldDarkText.copy(alpha = 0.45f)) },
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = RoyalGold,
-                                unfocusedBorderColor = DeepBronzeGold,
-                                focusedTextColor = IvoryText,
-                                unfocusedTextColor = IvoryText
+                                focusedBorderColor = EmeraldAccent,
+                                unfocusedBorderColor = DeepBronzeGold.copy(alpha = 0.65f),
+                                focusedTextColor = EmeraldDarkText,
+                                unfocusedTextColor = EmeraldDarkText,
+                                focusedContainerColor = Color.White.copy(alpha = 0.72f),
+                                unfocusedContainerColor = Color.White.copy(alpha = 0.60f)
                             ),
                             modifier = Modifier.fillMaxWidth(),
                             minLines = 2
                         )
-                        if (typedFallback.isNotBlank() && !isRecording) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Royal3DButton(
-                                text = "تصحيح التسميع المكتوب",
+                    }
+                }
+
+                // 2. Five Circular Progress Dots (matching c6efe101.jpeg)
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val stages = listOf("السورة", "الآيات", "التلاوة", "المراجعة", "النتيجة")
+                            stages.forEachIndexed { idx, _ ->
+                                val reached = (idx + 1) <= activeStage
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (reached) BrightGold else CreamParchment,
+                                    border = BorderStroke(1.5.dp, DeepBronzeGold),
+                                    modifier = Modifier.size(18.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (reached) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(EmeraldDeep)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Text(
+                            text = when (activeStage) {
+                                5 -> "الخطوة ٥ من ٥: تم تقييم حفظك بالكامل"
+                                4 -> "الخطوة ٤ من ٥: الشيخ يراجع تسميعك الآن"
+                                3 -> if (isRecording) "الخطوة ٣ من ٥: جارٍ تسجيل تلاوتك" else "الخطوة ٣ من ٥: تسجيل التلاوة جاهز"
+                                else -> "الخطوة ٢ من ٥: حدد نطاق الآيات وابدأ التسميع"
+                            },
+                            color = SoftChampagne,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                }
+
+                // 3. Wide Gold Primary Record/Check Button
+                item {
+                    Royal3DButton(
+                        text = if (isRecording) "إيقاف التسميع ومراجعته الآن" else "ابدأ التسميع للشيخ بالميكروفون",
+                        icon = if (isRecording) Icons.Filled.Stop else Icons.Filled.Mic,
+                        goldPrimary = true,
+                        testTag = "recitation_record_button",
+                        onClick = { triggerRecordToggle() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // 4. Dual Cream Gold-Bordered Pill Buttons (matching c6efe101.jpeg)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ParchmentPillActionButton(
+                            text = "تغيير السورة",
+                            icon = Icons.Filled.MenuBook,
+                            testTag = "recitation_pick_surah_button",
+                            onClick = { showSurahPicker = true },
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (hasRecordedAudio && capturedAudioBytes != null && !isRecording) {
+                            ParchmentPillActionButton(
+                                text = "استمع لتسجيلي",
+                                icon = Icons.Filled.PlayArrow,
+                                testTag = "recitation_play_own_button",
+                                onClick = onPlayRecorded,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            ParchmentPillActionButton(
+                                text = "تصحيح النص",
                                 icon = Icons.Filled.CheckCircle,
-                                goldPrimary = false,
+                                testTag = "recitation_submit_text_button",
+                                enabled = typedFallback.isNotBlank() && !isRecording && targetAyahs.isNotEmpty(),
                                 onClick = {
                                     val expected = targetAyahs.joinToString("\n") { "(${it.ayahNumber}) ${it.text}" }
                                     onEvaluateRecitation(
@@ -453,14 +559,55 @@ fun RecitationTestScreen(
                                         typedFallback
                                     )
                                 },
-                                modifier = Modifier.fillMaxWidth(),
-                                testTag = "recitation_submit_text_button"
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
                 }
 
-                // 3. Sheikh Evaluation Result
+                // 5. Bottom Circular Glowing Gold Orb Mic/Re-check Button (matching c6efe101.jpeg)
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (hasRecordedAudio && capturedAudioBytes != null && !isRecording && targetAyahs.isNotEmpty()) {
+                                    val expected = targetAyahs.joinToString("\n") { "(${it.ayahNumber}) ${it.text}" }
+                                    onEvaluateRecitation(
+                                        currentSurah.nameAr,
+                                        currentSurah.number,
+                                        rangeLabel,
+                                        expected,
+                                        capturedAudioBytes,
+                                        typedFallback.ifBlank { null }
+                                    )
+                                } else {
+                                    triggerRecordToggle()
+                                }
+                            },
+                            modifier = Modifier
+                                .size(62.dp)
+                                .shadow(10.dp, CircleShape)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(listOf(GoldHighlight, BrightGold, DeepBronzeGold))
+                                )
+                                .border(1.8.dp, GoldHighlight, CircleShape)
+                                .testTag("recitation_recheck_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isRecording) Icons.Filled.Stop else Icons.Filled.Mic,
+                                contentDescription = "بدء أو إعادة التسميع",
+                                tint = EmeraldDarkText,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                }
+
+                // 6. Sheikh Evaluation Result
                 when (recitationState) {
                     AiTaskState.Idle -> Unit
                     AiTaskState.Loading -> {
@@ -518,7 +665,7 @@ fun RecitationTestScreen(
 
                 item {
                     FixedDuaFooterCard()
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
             }
         }
@@ -531,6 +678,46 @@ fun RecitationTestScreen(
                     showSurahPicker = false
                 },
                 onDismiss = { showSurahPicker = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ParchmentPillActionButton(
+    text: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (enabled) CreamParchment else CreamParchment.copy(alpha = 0.55f),
+        border = BorderStroke(1.4.dp, RoyalGold),
+        shadowElevation = 6.dp,
+        modifier = modifier
+            .height(48.dp)
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = EmeraldDarkText, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = text,
+                color = EmeraldDarkText,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -574,6 +761,7 @@ fun VoiceQualityScreen(
     var capturedAudioBytes by remember(selectedSurahNumber, selectedAyahNumber) { mutableStateOf<ByteArray?>(null) }
     var showSurahPicker by remember { mutableStateOf(false) }
     var permissionMessage by remember { mutableStateOf<String?>(null) }
+    var activeSweetTrackId by remember { mutableStateOf<String?>(null) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -598,17 +786,54 @@ fun VoiceQualityScreen(
         ayahs.firstOrNull { it.ayahNumber == selectedAyahNumber } ?: ayahs.firstOrNull()
     }
 
+    fun triggerMicOrJudge() {
+        val ayah = targetAyah ?: return
+        if (isRecording) {
+            val bytes = onStopRecording()
+            capturedAudioBytes = bytes
+            if (bytes != null) {
+                onEvaluateVoiceQuality(
+                    currentSurah.nameAr,
+                    currentSurah.number,
+                    ayah.ayahNumber,
+                    ayah.text,
+                    selectedMode,
+                    bytes
+                )
+            }
+        } else {
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasPerm) {
+                permissionMessage = null
+                if (!onStartRecording()) {
+                    permissionMessage = "تعذّر تشغيل الميكروفون."
+                }
+            } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    val activeResultScore = (voiceQualityState as? AiTaskState.Success)?.data?.overallScore
+
     Box(modifier = Modifier.fillMaxSize()) {
-        NatureBackdrop(drawableRes = R.drawable.img_nature_sea_horizon)
+        EmeraldIslamicBackdrop(
+            overlayImageRes = R.drawable.img_nature_sea_horizon,
+            overlayAlpha = 0.20f,
+            showSunbeams = true
+        )
 
         Column(modifier = Modifier.fillMaxSize()) {
             DistinctSectionTopBar(
-                title = "ستوديو الصوت والمقامات",
-                subtitle = "تحكيم التجويد والترتيل والمقام الصوتي",
-                accentColor = Color(0xFF7DD3FC),
+                title = "الصوت العذب",
+                subtitle = "استماع هادئ ومطمئن • تحكيم التجويد والترتيل والمقامات",
+                accentColor = BrightGold,
                 onBack = onBack,
                 trailingContent = {
-                    Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(22.dp))
+                    Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
                 }
             )
 
@@ -616,13 +841,34 @@ fun VoiceQualityScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding(),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // 1. Emerald-Gold Acoustic Studio Player Card with Golden Laurel Medallion + Glowing Wave (matching 34774011.jpeg)
                 item {
-                    MaqamAcousticWaveHero()
+                    LaurelStudioPlayerCard(
+                        surahName = currentSurah.nameAr,
+                        ayahNumber = targetAyah?.ayahNumber ?: selectedAyahNumber,
+                        modeTitle = selectedMode.titleAr,
+                        isRecording = isRecording,
+                        amplitude = recordingAmplitude,
+                        seconds = recordingSeconds,
+                        hasRecorded = hasRecordedAudio && capturedAudioBytes != null,
+                        scorePercent = activeResultScore,
+                        onPlayReference = { targetAyah?.let(onPlayReferenceAyah) },
+                        onToggleRecord = { triggerMicOrJudge() },
+                        onPlayOwn = {
+                            if (hasRecordedAudio && capturedAudioBytes != null) onPlayRecorded()
+                            else targetAyah?.let(onPlayReferenceAyah)
+                        }
+                    )
+                    if (permissionMessage != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(permissionMessage.orEmpty(), color = ErrorCrimson, fontSize = 12.5.sp)
+                    }
                 }
-                // 1. Choose Surah & Specific Ayah
+
+                // 2. Surah & Specific Ayah Selector Card
                 item {
                     RoyalCard(borderColor = RoyalGold) {
                         Row(
@@ -637,7 +883,7 @@ fun VoiceQualityScreen(
                                 )
                                 Text(
                                     text = "سورة ${currentSurah.nameAr} — آية ${targetAyah?.ayahNumber ?: selectedAyahNumber}",
-                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                    style = MaterialTheme.typography.headlineSmall.copy(
                                         fontFamily = AmiriFontFamily,
                                         color = BrightGold,
                                         fontWeight = FontWeight.Bold
@@ -669,13 +915,13 @@ fun VoiceQualityScreen(
                                     val active = ayah.ayahNumber == (targetAyah?.ayahNumber ?: selectedAyahNumber)
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = if (active) RoyalGold else OnyxElevated,
+                                        color = if (active) RoyalGold else EmeraldCardElevated,
                                         border = BorderStroke(1.dp, if (active) BrightGold else DeepBronzeGold),
                                         modifier = Modifier.clickable { selectedAyahNumber = ayah.ayahNumber }
                                     ) {
                                         Text(
                                             text = "آية ${ayah.ayahNumber}",
-                                            color = if (active) ObsidianBlack else IvoryText,
+                                            color = if (active) EmeraldDarkText else IvoryText,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 12.5.sp,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
@@ -685,164 +931,23 @@ fun VoiceQualityScreen(
                             }
 
                             if (targetAyah != null) {
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = OnyxElevated,
-                                    border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.7f)),
-                                    modifier = Modifier.fillMaxWidth()
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OrnateParchmentCard(
+                                    backgroundColor = CreamParchment,
+                                    contentPadding = PaddingValues(12.dp)
                                 ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
-                                        Text(
-                                            text = "${targetAyah.text} ﴿${targetAyah.ayahNumber}﴾",
-                                            fontFamily = AmiriFontFamily,
-                                            fontSize = 23.sp,
-                                            lineHeight = 38.sp,
-                                            color = IvoryText,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        TextButton(
-                                            onClick = { onPlayReferenceAyah(targetAyah) },
-                                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                                contentDescription = null,
-                                                tint = BrightGold,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("استمع أولاً للقارئ المرجعي", color = BrightGold, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
+                                    Text(
+                                        text = "${targetAyah.text} ﴿${targetAyah.ayahNumber}﴾",
+                                        fontFamily = AmiriFontFamily,
+                                        fontSize = 22.sp,
+                                        lineHeight = 36.sp,
+                                        color = EmeraldDarkText,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
                                 }
                             }
                         }
-                    }
-                }
-
-                // 2. Judging Mode Selector (4 choices: Tajweed / Tarteel / Both / Maqamat)
-                item {
-                    RoyalCard(borderColor = RoyalGold) {
-                        Text(
-                            text = "اختر نوع التحكيم والتقييم",
-                            style = MaterialTheme.typography.titleLarge.copy(color = BrightGold)
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        val modePairs = VoiceJudgingMode.entries.chunked(2)
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            modePairs.forEach { pair ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    pair.forEach { mode ->
-                                        val isSelected = mode == selectedMode
-                                        Surface(
-                                            shape = RoundedCornerShape(16.dp),
-                                            color = if (isSelected) RoyalGold.copy(alpha = 0.22f) else OnyxElevated,
-                                            border = BorderStroke(
-                                                width = if (isSelected) 1.8.dp else 1.dp,
-                                                color = if (isSelected) BrightGold else DeepBronzeGold
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clickable { selectedMode = mode }
-                                                .testTag("judge_mode_${mode.name.lowercase()}")
-                                        ) {
-                                            Column(modifier = Modifier.padding(12.dp)) {
-                                                Text(
-                                                    text = mode.titleAr,
-                                                    color = if (isSelected) BrightGold else IvoryText,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 14.5.sp
-                                                )
-                                                Spacer(modifier = Modifier.height(4.dp))
-                                                Text(
-                                                    text = mode.subtitleAr,
-                                                    color = MutedSandText,
-                                                    fontSize = 11.5.sp,
-                                                    lineHeight = 16.sp
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 3. High-Quality Audio Capture & Judge
-                item {
-                    RoyalCard(borderColor = if (isRecording) EmeraldBright else RoyalGold) {
-                        Text(
-                            text = "سجّل تلاوتك بجودة عالية",
-                            style = MaterialTheme.typography.titleLarge.copy(color = BrightGold)
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "المعيار المختار: ${selectedMode.titleAr}",
-                            style = MaterialTheme.typography.bodyMedium.copy(color = SoftChampagne, fontWeight = FontWeight.Bold)
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        AudioWaveformStudioBox(
-                            isRecording = isRecording,
-                            amplitude = recordingAmplitude,
-                            seconds = recordingSeconds,
-                            hasRecorded = hasRecordedAudio && capturedAudioBytes != null
-                        )
-
-                        if (permissionMessage != null) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(permissionMessage.orEmpty(), color = ErrorCrimson, fontSize = 12.5.sp)
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        Royal3DButton(
-                            text = if (isRecording) "إيقاف التلاوة وتحكيمها الآن" else "اضغط لقراءة الآية بالميكروفون",
-                            icon = if (isRecording) Icons.Filled.Stop else Icons.Filled.GraphicEq,
-                            goldPrimary = !isRecording,
-                            enabled = targetAyah != null,
-                            testTag = "voice_quality_record_button",
-                            onClick = {
-                                val ayah = targetAyah ?: return@Royal3DButton
-                                if (isRecording) {
-                                    val bytes = onStopRecording()
-                                    capturedAudioBytes = bytes
-                                    if (bytes != null) {
-                                        onEvaluateVoiceQuality(
-                                            currentSurah.nameAr,
-                                            currentSurah.number,
-                                            ayah.ayahNumber,
-                                            ayah.text,
-                                            selectedMode,
-                                            bytes
-                                        )
-                                    }
-                                } else {
-                                    val hasPerm = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.RECORD_AUDIO
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (hasPerm) {
-                                        permissionMessage = null
-                                        if (!onStartRecording()) {
-                                            permissionMessage = "تعذّر تشغيل الميكروفون."
-                                        }
-                                    } else {
-                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
 
                         if (hasRecordedAudio && capturedAudioBytes != null && !isRecording && targetAyah != null) {
                             Spacer(modifier = Modifier.height(10.dp))
@@ -880,7 +985,62 @@ fun VoiceQualityScreen(
                     }
                 }
 
-                // 4. Voice & Recitation Quality Result
+                // 3. Judging Mode Selector (4 choices: Tajweed / Tarteel / Both / Maqamat)
+                item {
+                    RoyalCard(borderColor = RoyalGold) {
+                        Text(
+                            text = "اختر نوع التحكيم والتقييم",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = BrightGold,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        val modePairs = VoiceJudgingMode.entries.chunked(2)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            modePairs.forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    pair.forEach { mode ->
+                                        val isSelected = mode == selectedMode
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (isSelected) RoyalGold.copy(alpha = 0.25f) else EmeraldSurface,
+                                            border = BorderStroke(
+                                                width = if (isSelected) 1.8.dp else 1.dp,
+                                                color = if (isSelected) BrightGold else DeepBronzeGold
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable { selectedMode = mode }
+                                                .testTag("judge_mode_${mode.name.lowercase()}")
+                                        ) {
+                                            Column(modifier = Modifier.padding(12.dp)) {
+                                                Text(
+                                                    text = mode.titleAr,
+                                                    color = if (isSelected) BrightGold else IvoryText,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.5.sp
+                                                )
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(
+                                                    text = mode.subtitleAr,
+                                                    color = MutedSandText,
+                                                    fontSize = 11.5.sp,
+                                                    lineHeight = 16.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. AI Voice & Recitation Quality Result
                 when (voiceQualityState) {
                     AiTaskState.Idle -> Unit
                     AiTaskState.Loading -> {
@@ -941,9 +1101,44 @@ fun VoiceQualityScreen(
                     }
                 }
 
+                // 5. "المقاطع" — 4 Gold-Bordered Emerald Capsule Waveform Track Cards (matching 34774011.jpeg)
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "المقاطع والتلاوات المختارة",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontFamily = AmiriFontFamily,
+                                color = BrightGold,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                        IslamicStaticCatalog.sweetVoiceTracks.forEachIndexed { idx, track ->
+                            val isActiveTrack = activeSweetTrackId == track.id
+                            SweetVoiceTrackCapsule(
+                                title = track.titleAr,
+                                reciterAndMaqam = "${track.reciterName} • ${track.maqamAr}",
+                                duration = track.durationLabel,
+                                seedOffset = idx,
+                                isActive = isActiveTrack,
+                                onPlay = {
+                                    activeSweetTrackId = track.id
+                                    onSelectSurah(track.surahNumber)
+                                    selectedAyahNumber = track.ayahNumber
+                                    val matched = IslamicStaticCatalog.bundledSurahAyahs[track.surahNumber]
+                                        ?.firstOrNull { it.ayahNumber == track.ayahNumber }
+                                        ?: IslamicStaticCatalog.surahs.firstOrNull { it.number == track.surahNumber }?.let { meta ->
+                                            QuranAyah(meta.number, meta.nameAr, track.ayahNumber, track.titleAr, meta.startPage)
+                                        }
+                                    if (matched != null) onPlayReferenceAyah(matched)
+                                }
+                            )
+                        }
+                    }
+                }
+
                 item {
                     FixedDuaFooterCard()
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
             }
         }
@@ -962,43 +1157,306 @@ fun VoiceQualityScreen(
 }
 
 @Composable
-private fun MaqamAcousticWaveHero() {
-    val accentBlue = Color(0xFF7DD3FC)
+private fun LaurelStudioPlayerCard(
+    surahName: String,
+    ayahNumber: Int,
+    modeTitle: String,
+    isRecording: Boolean,
+    amplitude: Float,
+    seconds: Int,
+    hasRecorded: Boolean,
+    scorePercent: Int?,
+    onPlayReference: () -> Unit,
+    onToggleRecord: () -> Unit,
+    onPlayOwn: () -> Unit
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "voiceWave")
+    val wavePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
+        label = "wavePhase"
+    )
+    val mins = seconds / 60
+    val secs = seconds % 60
+    val timeText = String.format(Locale.US, "%02d:%02d", mins, secs)
+
+    RoyalCard(borderColor = BrightGold, contentPadding = PaddingValues(16.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Golden Laurel Wreath Medallion
+            Box(
+                modifier = Modifier.size(152.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val ringR = size.minDimension * 0.36f
+                    // Outer glowing gold ring
+                    drawCircle(
+                        brush = Brush.sweepGradient(listOf(BrightGold, DeepBronzeGold, GoldHighlight, BrightGold)),
+                        radius = ringR,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 2.6.dp.toPx())
+                    )
+                    // Inner dashed circle
+                    drawCircle(
+                        color = RoyalGold.copy(alpha = 0.55f),
+                        radius = ringR - 7.dp.toPx(),
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+                    // Laurel wreath leaf accents left & right
+                    for (side in listOf(-1f, 1f)) {
+                        for (k in 0..7) {
+                            val angleDeg = 110f + k * 14f
+                            val rad = Math.toRadians(angleDeg.toDouble())
+                            val bx = cx + side * ((ringR + 9.dp.toPx()) * sin(rad)).toFloat()
+                            val by = cy - ((ringR + 9.dp.toPx()) * cos(rad)).toFloat()
+                            drawOval(
+                                color = BrightGold.copy(alpha = 0.85f),
+                                topLeft = Offset(bx - 4.dp.toPx(), by - 2.5.dp.toPx()),
+                                size = androidx.compose.ui.geometry.Size(8.dp.toPx(), 5.dp.toPx())
+                            )
+                        }
+                    }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = if (scorePercent != null) "$scorePercent%" else "سورة $surahName",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = AmiriFontFamily,
+                            color = BrightGold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (scorePercent != null) 28.sp else 18.sp
+                        )
+                    )
+                    Text(
+                        text = if (scorePercent != null) "سورة $surahName ($ayahNumber)" else "الآية $ayahNumber • $modeTitle",
+                        color = SoftChampagne,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+            }
+
+            // Glowing Smooth Golden Sine Wave Canvas
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+            ) {
+                val midY = size.height / 2f
+                val activeAmp = if (isRecording) (0.35f + amplitude * 0.65f) else if (hasRecorded) 0.42f else 0.28f
+                listOf(1f to 0f, 0.65f to 1.2f, 0.42f to 2.4f).forEachIndexed { idx, (scale, shift) ->
+                    val path = Path()
+                    val steps = 48
+                    for (s in 0..steps) {
+                        val t = s.toFloat() / steps.toFloat()
+                        val x = t * size.width
+                        val envelope = sin(t * PI).toFloat()
+                        val y = midY + sin((t * 4.5 * PI) + wavePhase + shift).toFloat() *
+                            (size.height * 0.38f * activeAmp * scale * envelope)
+                        if (s == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(
+                        path = path,
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                if (idx == 0) GoldHighlight else BrightGold.copy(alpha = 0.55f),
+                                Color.Transparent
+                            )
+                        ),
+                        style = Stroke(width = if (idx == 0) 2.5.dp.toPx() else 1.4.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+            }
+
+            // Progress Track + Time Counter
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(EmeraldSurface)
+                ) {
+                    val fillFraction = if (isRecording) ((seconds % 30) / 30f).coerceIn(0.12f, 1f) else if (hasRecorded) 1f else 0.25f
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fillFraction)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Brush.horizontalGradient(listOf(DeepBronzeGold, BrightGold, GoldHighlight)))
+                    )
+                }
+                Text(
+                    text = timeText,
+                    color = BrightGold,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.5.sp
+                )
+            }
+
+            // 3 Golden Circular Transport Controls (matching 34774011.jpeg)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Listen to reference Qari
+                IconButton(
+                    onClick = onPlayReference,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(EmeraldCardElevated)
+                        .border(1.2.dp, RoyalGold, CircleShape)
+                ) {
+                    Icon(Icons.Filled.FastRewind, contentDescription = "سماع القارئ المرجعي", tint = BrightGold)
+                }
+
+                // Center Large Glowing Gold Orb (Record / Stop & Evaluate)
+                IconButton(
+                    onClick = onToggleRecord,
+                    modifier = Modifier
+                        .size(64.dp)
+                        .shadow(10.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(GoldHighlight, BrightGold, DeepBronzeGold)))
+                        .border(1.8.dp, GoldHighlight, CircleShape)
+                        .testTag("voice_quality_record_button")
+                ) {
+                    Icon(
+                        imageVector = if (isRecording) Icons.Filled.Stop else Icons.Filled.Mic,
+                        contentDescription = if (isRecording) "إيقاف التلاوة وتحكيمها" else "بدء تسجيل التلاوة",
+                        tint = EmeraldDarkText,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+
+                // Replay own recording
+                IconButton(
+                    onClick = onPlayOwn,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(EmeraldCardElevated)
+                        .border(1.2.dp, RoyalGold, CircleShape)
+                ) {
+                    Icon(Icons.Filled.FastForward, contentDescription = "إعادة تشغيل التلاوة", tint = BrightGold)
+                }
+            }
+
+            Text(
+                text = when {
+                    isRecording -> "جارٍ الاستماع والتحليل الصوتي... اضغط زر الإيقاف لتحكيم $modeTitle"
+                    hasRecorded -> "تم التقاط صوتك بنقاء AAC 44.1kHz — جاهز لإعادة التحكيم أو الاستماع"
+                    else -> "استمع أولاً للقارئ (◀◀) ثم اضغط زر الميكروفون لقراءة الآية وتحكيمها"
+                },
+                color = SoftChampagne,
+                fontSize = 11.5.sp,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun SweetVoiceTrackCapsule(
+    title: String,
+    reciterAndMaqam: String,
+    duration: String,
+    seedOffset: Int,
+    isActive: Boolean,
+    onPlay: () -> Unit
+) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = ObsidianBlack.copy(alpha = 0.90f),
-        border = BorderStroke(1.2.dp, accentBlue.copy(alpha = 0.65f)),
-        modifier = Modifier.fillMaxWidth()
+        shape = RoundedCornerShape(50),
+        color = if (isActive) EmeraldCardElevated else EmeraldVelvet.copy(alpha = 0.94f),
+        border = BorderStroke(if (isActive) 1.6.dp else 1.2.dp, if (isActive) BrightGold else RoyalGold.copy(alpha = 0.8f)),
+        shadowElevation = 6.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onPlay)
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Canvas(modifier = Modifier.size(width = 72.dp, height = 42.dp)) {
-                val bars = 12
-                val step = size.width / bars
-                for (i in 0 until bars) {
-                    val hNorm = 0.3f + 0.65f * kotlin.math.abs(sin(i * 0.72)).toFloat()
-                    val bh = size.height * hNorm
-                    val top = (size.height - bh) / 2f
+            Surface(
+                shape = CircleShape,
+                color = if (isActive) BrightGold else EmeraldDeep,
+                border = BorderStroke(1.2.dp, BrightGold),
+                modifier = Modifier.size(42.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "تشغيل $title",
+                        tint = if (isActive) EmeraldDarkText else BrightGold,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = BrightGold,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = reciterAndMaqam,
+                    color = SoftChampagne,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Crisp Golden Audio Waveform Bars
+            Canvas(modifier = Modifier.size(width = 74.dp, height = 26.dp)) {
+                val count = 18
+                val step = size.width / count
+                for (i in 0 until count) {
+                    val norm = 0.25f + 0.72f * abs(sin((i * 0.65) + seedOffset * 1.1)).toFloat()
+                    val h = size.height * norm
+                    val top = (size.height - h) / 2f
                     drawLine(
-                        brush = Brush.verticalGradient(listOf(accentBlue, BrightGold)),
+                        color = if (isActive) BrightGold else RoyalGold.copy(alpha = 0.8f),
                         start = Offset(i * step + step * 0.5f, top),
-                        end = Offset(i * step + step * 0.5f, top + bh),
-                        strokeWidth = 4.dp.toPx(),
+                        end = Offset(i * step + step * 0.5f, top + h),
+                        strokeWidth = 2.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text("مختبر التحكيم الصوتي والتجويد", color = BrightGold, fontWeight = FontWeight.Bold)
-                Text(
-                    text = "تلاوة نقية بمرجعية القراء، وتحليل دقيق للتجويد والترتيل والمقامات.",
-                    color = SoftChampagne,
-                    fontSize = 11.5.sp
-                )
-            }
+
+            Text(
+                text = duration,
+                color = BrightGold,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
@@ -1012,88 +1470,78 @@ private fun AudioWaveformStudioBox(
 ) {
     val mins = seconds / 60
     val secs = seconds % 60
-    val formattedTime = String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
+    val formattedTime = String.format(Locale.US, "%02d:%02d", mins, secs)
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = OnyxSurface,
-        border = BorderStroke(1.dp, if (isRecording) EmeraldBright else DeepBronzeGold),
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    isRecording -> EmeraldBright
-                                    hasRecorded -> RoyalGold
-                                    else -> MutedSandText.copy(alpha = 0.5f)
-                                }
-                            )
-                    )
-                    Text(
-                        text = when {
-                            isRecording -> "جارٍ الاستماع والتسجيل..."
-                            hasRecorded -> "تم تسجيل التلاوة بنجاح"
-                            else -> "جاهز للتسجيل بجودة عالية (AAC 44.1kHz)"
-                        },
-                        color = if (isRecording) EmeraldBright else SoftChampagne,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isRecording -> EmeraldBright
+                                hasRecorded -> RoyalGold
+                                else -> MutedSandText.copy(alpha = 0.5f)
+                            }
+                        )
+                )
                 Text(
-                    text = formattedTime,
-                    color = BrightGold,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
+                    text = when {
+                        isRecording -> "جارٍ الاستماع والتسجيل..."
+                        hasRecorded -> "تم تسجيل التلاوة بنجاح"
+                        else -> "جاهز للتسجيل بجودة عالية (AAC 44.1kHz)"
+                    },
+                    color = if (isRecording) EmeraldBright else SoftChampagne,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
+            Text(
+                text = formattedTime,
+                color = BrightGold,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.5.sp
+            )
+        }
 
-            Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(42.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                for (i in 0 until 22) {
-                    val harmonic = 0.45f + 0.55f * kotlin.math.abs(sin((i * 0.65) + seconds * 1.4)).toFloat()
-                    val level = if (isRecording) (amplitude * harmonic).coerceIn(0.14f, 1f) else if (hasRecorded) (0.28f * harmonic) else 0.14f
-                    val barHeight by animateDpAsState(
-                        targetValue = (8 + (level * 30)).dp,
-                        animationSpec = tween(durationMillis = 80),
-                        label = "waveBar$i"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(6.dp)
-                            .height(barHeight)
-                            .clip(RoundedCornerShape(50))
-                            .background(
-                                Brush.verticalGradient(
-                                    if (isRecording) listOf(EmeraldBright, BrightGold)
-                                    else listOf(RoyalGold, DeepBronzeGold)
-                                )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            for (i in 0 until 20) {
+                val harmonic = 0.45f + 0.55f * abs(sin((i * 0.65) + seconds * 1.4)).toFloat()
+                val level = if (isRecording) (amplitude * harmonic).coerceIn(0.16f, 1f) else if (hasRecorded) (0.34f * harmonic) else 0.16f
+                Box(
+                    modifier = Modifier
+                        .width(5.dp)
+                        .height((8 + (level * 22)).dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            Brush.verticalGradient(
+                                if (isRecording) listOf(EmeraldBright, BrightGold)
+                                else listOf(RoyalGold, DeepBronzeGold)
                             )
-                    )
-                }
+                        )
+                )
             }
         }
     }
@@ -1109,16 +1557,16 @@ private fun AyahStepCounter(
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = OnyxElevated,
-        border = BorderStroke(0.9.dp, DeepBronzeGold),
+        color = EmeraldVelvet,
+        border = BorderStroke(1.dp, RoyalGold),
         modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(label, color = MutedSandText, fontSize = 12.sp)
+            Text(label, color = SoftChampagne, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDecrement, modifier = Modifier.size(34.dp)) {
                     Text("-", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 18.sp)
@@ -1175,7 +1623,7 @@ private fun RecitationEvaluationCard(
 
         Spacer(modifier = Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Surface(shape = RoundedCornerShape(10.dp), color = EmeraldAccent.copy(alpha = 0.35f)) {
+            Surface(shape = RoundedCornerShape(10.dp), color = EmeraldAccent.copy(alpha = 0.55f)) {
                 Text(
                     text = "مواضع صحيحة: ${result.correctCount}",
                     color = IvoryText,
@@ -1185,7 +1633,7 @@ private fun RecitationEvaluationCard(
             }
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = if (result.mistakesCount == 0) EmeraldAccent.copy(alpha = 0.35f) else ErrorCrimson.copy(alpha = 0.25f)
+                color = if (result.mistakesCount == 0) EmeraldAccent.copy(alpha = 0.55f) else ErrorCrimson.copy(alpha = 0.25f)
             ) {
                 Text(
                     text = "الأخطاء: ${result.mistakesCount}",
@@ -1200,12 +1648,12 @@ private fun RecitationEvaluationCard(
             Spacer(modifier = Modifier.height(12.dp))
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = OnyxElevated,
-                border = BorderStroke(0.8.dp, DeepBronzeGold),
+                color = EmeraldCardElevated,
+                border = BorderStroke(0.9.dp, RoyalGold.copy(alpha = 0.6f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Text("ما سمعه الشيخ منك:", color = RoyalGold, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                    Text("ما سمعه الشيخ منك:", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = result.transcribedRecitation,
@@ -1225,8 +1673,8 @@ private fun RecitationEvaluationCard(
             result.mistakes.forEach { m ->
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = OnyxSurface,
-                    border = BorderStroke(1.dp, ErrorCrimson.copy(alpha = 0.6f)),
+                    color = EmeraldSurface,
+                    border = BorderStroke(1.dp, ErrorCrimson.copy(alpha = 0.7f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
@@ -1252,7 +1700,7 @@ private fun RecitationEvaluationCard(
         Spacer(modifier = Modifier.height(10.dp))
         Text(
             text = "توجيه الشيخ ${if (gender == UserGender.MALE) "للأخ" else "للأخت"} $userName:",
-            color = RoyalGold,
+            color = BrightGold,
             fontWeight = FontWeight.Bold,
             fontSize = 13.sp
         )
@@ -1321,7 +1769,7 @@ private fun VoiceQualityEvaluationCard(
         Spacer(modifier = Modifier.height(10.dp))
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = OnyxElevated,
+            color = EmeraldCardElevated,
             border = BorderStroke(0.9.dp, RoyalGold.copy(alpha = 0.7f)),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1350,7 +1798,7 @@ private fun VoiceQualityEvaluationCard(
             result.mistakes.forEach { m ->
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = OnyxSurface,
+                    color = EmeraldSurface,
                     border = BorderStroke(1.dp, DeepBronzeGold),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1368,7 +1816,7 @@ private fun VoiceQualityEvaluationCard(
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-        Text("نصيحة الخبير:", color = RoyalGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text("نصيحة الخبير:", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         Spacer(modifier = Modifier.height(4.dp))
         Text(result.expertAdvice, color = IvoryText, lineHeight = 23.sp)
 
@@ -1406,7 +1854,7 @@ private fun SurahSelectorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = RoyalCharcoal,
+        containerColor = EmeraldDeep,
         title = {
             Text("اختر السورة الكريمة", color = BrightGold, fontWeight = FontWeight.Bold)
         },
@@ -1431,8 +1879,8 @@ private fun SurahSelectorDialog(
                     items(filtered, key = { it.number }) { surah ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = OnyxElevated,
-                            border = BorderStroke(0.7.dp, DeepBronzeGold),
+                            color = EmeraldVelvet,
+                            border = BorderStroke(0.8.dp, DeepBronzeGold),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 3.dp)

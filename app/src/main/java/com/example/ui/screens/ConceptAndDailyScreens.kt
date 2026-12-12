@@ -1,11 +1,12 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Lightbulb
@@ -31,8 +33,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -48,34 +48,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.IslamicStaticCatalog
 import com.example.model.ConceptCorrectionItem
 import com.example.model.DailyFactItem
+import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
 import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldCardElevated
+import com.example.ui.theme.EmeraldDarkText
+import com.example.ui.theme.EmeraldDeep
+import com.example.ui.theme.EmeraldSurface
+import com.example.ui.theme.EmeraldVelvet
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.IvoryText
-import com.example.ui.theme.MutedSandText
-import com.example.ui.theme.ObsidianBlack
-import com.example.ui.theme.OnyxElevated
-import com.example.ui.theme.OnyxSurface
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.SoftChampagne
+import com.example.ui.theme.WarmGoldPanel
 import com.example.viewmodel.AiTaskState
 import java.util.Calendar
-
-private val CORRECTION_ACCENT = Color(0xFF4ADE80)
-private val DAILY_INFO_ACCENT = Color(0xFFFBBF24)
 
 @Composable
 fun ConceptCorrectionScreen(
@@ -94,9 +94,15 @@ fun ConceptCorrectionScreen(
         val all = IslamicStaticCatalog.conceptCorrections
         if (selectedCategory == null) all else all.filter { it.categoryAr == selectedCategory }
     }
+    var highlightedItem by remember(conceptCheckState) {
+        mutableStateOf(
+            (conceptCheckState as? AiTaskState.Success)?.data
+                ?: IslamicStaticCatalog.conceptCorrections.first()
+        )
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        NatureBackdrop(drawableRes = R.drawable.img_nature_valley_waterfall)
+        EmeraldIslamicBackdrop()
 
         Column(
             modifier = Modifier
@@ -104,29 +110,91 @@ fun ConceptCorrectionScreen(
                 .navigationBarsPadding()
         ) {
             DistinctSectionTopBar(
-                title = "ميزان تصحيح المفاهيم",
+                title = "تَصْحِيحُ المَفَاهِيم",
                 subtitle = "رد الشائعات والأخطاء الشائعة إلى الدليل الصحيح",
-                accentColor = CORRECTION_ACCENT,
+                accentColor = BrightGold,
                 onBack = onBack,
                 trailingContent = {
-                    Icon(Icons.Filled.Balance, contentDescription = null, tint = CORRECTION_ACCENT, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Filled.Balance, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
                 }
             )
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 12.dp),
+                contentPadding = PaddingValues(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Mizan Scale Desk Header
+                // Top 2 Side-by-Side Comparison Square Cards (Emerald Truth vs Gold Error) + Center Star Medallion
                 item {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    MizanScaleHeroCard()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Emerald Card: Confirmed Truth
+                        RoyalCard(
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(12.dp),
+                            borderColor = BrightGold,
+                            containerColor = EmeraldCardElevated
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = EmeraldBright, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "الصواب الموثق",
+                                    color = BrightGold,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = highlightedItem.correctConcept,
+                                color = IvoryText,
+                                fontSize = 12.5.sp,
+                                lineHeight = 19.sp
+                            )
+                        }
+
+                        // Golden Parchment Card: Common Mistake
+                        OrnateParchmentCard(
+                            modifier = Modifier.weight(1f),
+                            backgroundColor = WarmGoldPanel,
+                            borderColor = BrightGold,
+                            contentPadding = PaddingValues(12.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = Color(0xFF7F1D1D), modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "الخطأ الشائع",
+                                    color = EmeraldDarkText,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = highlightedItem.commonMistake,
+                                color = EmeraldDarkText,
+                                fontSize = 12.5.sp,
+                                lineHeight = 19.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        EightPointStarBadge(size = 28.dp, tint = BrightGold)
+                    }
                 }
 
+                // Ornate Wide Emerald Card #1: Interactive Concept Checker
                 item {
-                    RoyalCard(borderColor = CORRECTION_ACCENT.copy(alpha = 0.75f)) {
+                    RoyalCard(borderColor = BrightGold) {
                         Text(
                             text = "افحص أي عادة أو مقولة متداولة بالدليل الشرعي",
                             style = MaterialTheme.typography.titleMedium,
@@ -142,7 +210,7 @@ fun ConceptCorrectionScreen(
                                 .fillMaxWidth()
                                 .testTag("concept_input"),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = CORRECTION_ACCENT,
+                                focusedBorderColor = BrightGold,
                                 unfocusedBorderColor = DeepBronzeGold,
                                 focusedTextColor = IvoryText,
                                 unfocusedTextColor = IvoryText
@@ -162,9 +230,9 @@ fun ConceptCorrectionScreen(
                 when (conceptCheckState) {
                     AiTaskState.Loading -> {
                         item {
-                            RoyalCard(borderColor = CORRECTION_ACCENT) {
+                            RoyalCard(borderColor = BrightGold) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CircularProgressIndicator(color = CORRECTION_ACCENT, modifier = Modifier.size(24.dp))
+                                    CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text("جارٍ التحقق العلمي من المفهوم...", color = BrightGold)
                                 }
@@ -183,92 +251,71 @@ fun ConceptCorrectionScreen(
                             ConceptCorrectionCard(
                                 item = conceptCheckState.data,
                                 highlightNew = true,
+                                onSelectComparison = { highlightedItem = conceptCheckState.data },
                                 onSave = { onSaveCorrection(conceptCheckState.data) }
                             )
                         }
                     }
-                    AiTaskState.Idle -> {}
+                    AiTaskState.Idle -> Unit
                 }
 
                 // Category Filters
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
-                            FilterChip(
-                                selected = selectedCategory == null,
-                                onClick = { selectedCategory = null },
-                                label = { Text("الكل") },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CORRECTION_ACCENT,
-                                    selectedLabelColor = ObsidianBlack,
-                                    containerColor = ObsidianBlack.copy(alpha = 0.9f),
-                                    labelColor = IvoryText
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selectedCategory == null) RoyalGold else EmeraldSurface,
+                                border = BorderStroke(1.dp, BrightGold),
+                                modifier = Modifier.clickable { selectedCategory = null }
+                            ) {
+                                Text(
+                                    text = "الكل",
+                                    color = if (selectedCategory == null) EmeraldDeep else SoftChampagne,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                 )
-                            )
+                            }
                         }
                         items(categories) { cat ->
-                            FilterChip(
-                                selected = selectedCategory == cat,
-                                onClick = { selectedCategory = cat },
-                                label = { Text(cat) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CORRECTION_ACCENT,
-                                    selectedLabelColor = ObsidianBlack,
-                                    containerColor = ObsidianBlack.copy(alpha = 0.9f),
-                                    labelColor = IvoryText
+                            val isSel = selectedCategory == cat
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (isSel) RoyalGold else EmeraldSurface,
+                                border = BorderStroke(1.dp, BrightGold),
+                                modifier = Modifier.clickable { selectedCategory = cat }
+                            ) {
+                                Text(
+                                    text = cat,
+                                    color = if (isSel) EmeraldDeep else SoftChampagne,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                 )
-                            )
+                            }
                         }
                     }
                 }
 
+                // Ornate Wide Emerald Cards #2, #3, #4+
                 items(visibleItems) { item ->
                     ConceptCorrectionCard(
                         item = item,
-                        highlightNew = false,
+                        highlightNew = item.id == highlightedItem.id,
+                        onSelectComparison = { highlightedItem = item },
                         onSave = { onSaveCorrection(item) }
                     )
                 }
 
-                item { Spacer(modifier = Modifier.height(14.dp)) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MizanScaleHeroCard() {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = ObsidianBlack.copy(alpha = 0.91f),
-        border = BorderStroke(1.2.dp, CORRECTION_ACCENT.copy(alpha = 0.7f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Canvas(modifier = Modifier.size(56.dp)) {
-                val w = size.width
-                val h = size.height
-                val cx = w / 2f
-                // Vertical golden pillar
-                drawLine(RoyalGold, Offset(cx, 8f), Offset(cx, h - 8f), strokeWidth = 3f, cap = StrokeCap.Round)
-                drawLine(RoyalGold, Offset(cx - 14f, h - 8f), Offset(cx + 14f, h - 8f), strokeWidth = 3.5f, cap = StrokeCap.Round)
-                // Balance beam tilted slightly toward truth
-                drawLine(BrightGold, Offset(8f, 20f), Offset(w - 8f, 12f), strokeWidth = 3f, cap = StrokeCap.Round)
-                // Error pan (higher/lighter) vs Truth pan (firm)
-                drawCircle(ErrorCrimson, radius = 7f, center = Offset(11f, 34f))
-                drawCircle(CORRECTION_ACCENT, radius = 8f, center = Offset(w - 11f, 30f))
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text("مقارنة الخطأ الشائع بالصواب الموثق", color = BrightGold, fontWeight = FontWeight.Bold)
-                Text(
-                    text = "تمييز واضح بين العادة الخاطئة والحكم الشرعي الصحيح بدليله.",
-                    color = SoftChampagne,
-                    fontSize = 12.sp
-                )
+                item {
+                    IllustrativeConceptBanner(
+                        drawableRes = R.drawable.img_illust_concept_balance_1797073694569,
+                        title = "ميزان الحق والدليل الشرعي",
+                        subtitle = "مقارنة المفهوم الشائع بالحكم الشرعي الموثق بالآيات والأحاديث الصحيحة.",
+                        accentColor = BrightGold
+                    )
+                }
             }
         }
     }
@@ -278,68 +325,72 @@ private fun MizanScaleHeroCard() {
 private fun ConceptCorrectionCard(
     item: ConceptCorrectionItem,
     highlightNew: Boolean,
+    onSelectComparison: () -> Unit,
     onSave: () -> Unit
 ) {
-    RoyalCard(borderColor = if (highlightNew) BrightGold else CORRECTION_ACCENT.copy(alpha = 0.55f)) {
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = OnyxElevated,
-            border = BorderStroke(1.dp, DeepBronzeGold)
+    RoyalCard(
+        modifier = Modifier.clickable(onClick = onSelectComparison),
+        borderColor = if (highlightNew) BrightGold else RoyalGold.copy(alpha = 0.72f),
+        containerColor = EmeraldVelvet.copy(alpha = 0.95f)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = item.categoryAr,
-                color = BrightGold,
-                fontSize = 11.5.sp,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = EmeraldCardElevated,
+                border = BorderStroke(1.dp, RoyalGold)
+            ) {
+                Text(
+                    text = item.categoryAr,
+                    color = BrightGold,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            Text("اضغط للمقارنة في الأعلى", color = SoftChampagne.copy(alpha = 0.8f), fontSize = 11.sp)
         }
         Spacer(modifier = Modifier.height(8.dp))
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = ErrorCrimson.copy(alpha = 0.12f),
-            border = BorderStroke(0.8.dp, ErrorCrimson.copy(alpha = 0.5f)),
+            color = Color(0xFF47171B).copy(alpha = 0.55f),
+            border = BorderStroke(0.9.dp, ErrorCrimson.copy(alpha = 0.65f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
+            Row(modifier = Modifier.padding(11.dp), verticalAlignment = Alignment.Top) {
                 Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = ErrorCrimson, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
-                    Text("المفهوم أو الخطأ الشائع:", color = ErrorCrimson, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                    Text(item.commonMistake, color = IvoryText, lineHeight = 21.sp)
+                    Text("الخطأ الشائع:", color = ErrorCrimson, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(item.commonMistake, color = IvoryText, fontSize = 14.5.sp, lineHeight = 23.sp)
                 }
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = EmeraldAccent.copy(alpha = 0.22f),
-            border = BorderStroke(0.8.dp, CORRECTION_ACCENT.copy(alpha = 0.55f)),
+            color = EmeraldCardElevated.copy(alpha = 0.9f),
+            border = BorderStroke(0.9.dp, EmeraldBright.copy(alpha = 0.6f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
-                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = CORRECTION_ACCENT, modifier = Modifier.size(20.dp))
+            Row(modifier = Modifier.padding(11.dp), verticalAlignment = Alignment.Top) {
+                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = EmeraldBright, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
-                    Text("الصواب بالدليل:", color = CORRECTION_ACCENT, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                    Text(item.correctConcept, color = SoftChampagne, lineHeight = 22.sp)
+                    Text("الصواب بالدليل:", color = EmeraldBright, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(item.correctConcept, color = SoftChampagne, fontSize = 15.sp, lineHeight = 24.sp)
                 }
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = OnyxElevated,
-            border = BorderStroke(0.8.dp, DeepBronzeGold),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                text = "الدليل: ${item.evidence}",
-                color = BrightGold,
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
-                modifier = Modifier.padding(10.dp)
-            )
-        }
+        Text(
+            text = "الدليل: ${item.evidence}",
+            color = BrightGold,
+            fontSize = 13.sp,
+            lineHeight = 20.sp
+        )
         Spacer(modifier = Modifier.height(10.dp))
         Royal3DButton(
             text = "حفظ التصحيح في خزانة المحفوظات",
@@ -365,6 +416,8 @@ fun DailyInfoScreen(
         onCheckMidnightRefresh()
     }
 
+    var selectedTopic by remember { mutableStateOf<String?>(null) }
+
     val midnightCountdown = remember {
         val cal = Calendar.getInstance()
         val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
@@ -375,7 +428,7 @@ fun DailyInfoScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        NatureBackdrop(drawableRes = R.drawable.img_nature_dawn_sky)
+        EmeraldIslamicBackdrop()
 
         Column(
             modifier = Modifier
@@ -383,92 +436,131 @@ fun DailyInfoScreen(
                 .navigationBarsPadding()
         ) {
             DistinctSectionTopBar(
-                title = "منارة المعلومة اليومية",
+                title = "المعلومات اليومية",
                 subtitle = "تتجدد كل ليلة عند ١٢:٠٠ منتصف الليل",
-                accentColor = DAILY_INFO_ACCENT,
+                accentColor = BrightGold,
                 onBack = onBack,
                 trailingContent = {
-                    Icon(Icons.Filled.Lightbulb, contentDescription = null, tint = DAILY_INFO_ACCENT, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Filled.Lightbulb, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
                 }
             )
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 12.dp),
+                contentPadding = PaddingValues(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Top Calendar Hero Emerald Gold-Bordered Card
                 item {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    RoyalCard(borderColor = DAILY_INFO_ACCENT) {
-                        Row(
+                    RoyalCard(
+                        borderColor = BrightGold,
+                        containerColor = EmeraldCardElevated.copy(alpha = 0.95f)
+                    ) {
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Lightbulb, contentDescription = null, tint = DAILY_INFO_ACCENT)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("٣ حقائق إيمانية ليوم $dateKey", style = MaterialTheme.typography.titleMedium, color = BrightGold)
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = OnyxElevated,
-                            border = BorderStroke(1.dp, DAILY_INFO_ACCENT.copy(alpha = 0.65f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Schedule, contentDescription = null, tint = DAILY_INFO_ACCENT, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("التجديد التلقائي ١٢:٠٠ ص", color = SoftChampagne, fontSize = 12.sp)
-                                }
-                                Text(midnightCountdown, color = DAILY_INFO_ACCENT, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        if (aiRefreshState is AiTaskState.Loading) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(color = DAILY_INFO_ACCENT, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("جارٍ استلهام ٣ معلومات إضافية موثقة...", color = BrightGold)
-                            }
-                        } else {
-                            Royal3DButton(
-                                text = "توليد ٣ معلومات موثقة إضافية",
-                                icon = Icons.Filled.Refresh,
-                                goldPrimary = false,
-                                testTag = "refresh_daily_facts_button",
-                                onClick = onRefreshWithAi,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        if (aiRefreshState is AiTaskState.Error) {
+                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, tint = BrightGold, modifier = Modifier.size(34.dp))
                             Spacer(modifier = Modifier.height(6.dp))
-                            Text(aiRefreshState.message, color = ErrorCrimson, fontSize = 12.sp)
+                            Text(
+                                text = "٣ حقائق إيمانية ليوم $dateKey",
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFamily = AmiriFontFamily,
+                                    color = BrightGold,
+                                    fontSize = 21.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = EmeraldDeep,
+                                border = BorderStroke(1.dp, RoyalGold)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Filled.Schedule, contentDescription = null, tint = BrightGold, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("التجديد التلقائي ١٢:٠٠ ص • $midnightCountdown", color = SoftChampagne, fontSize = 12.sp)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            if (aiRefreshState is AiTaskState.Loading) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("جارٍ استلهام ٣ معلومات إضافية موثقة...", color = BrightGold)
+                                }
+                            } else {
+                                Royal3DButton(
+                                    text = "توليد ٣ معلومات موثقة إضافية",
+                                    icon = Icons.Filled.Refresh,
+                                    goldPrimary = true,
+                                    testTag = "refresh_daily_facts_button",
+                                    onClick = onRefreshWithAi,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (aiRefreshState is AiTaskState.Error) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(aiRefreshState.message, color = ErrorCrimson, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
 
+                // 5 Populated Topic Pills
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        IslamicStaticCatalog.dailyTopicTags.forEach { tag ->
+                            val isSel = selectedTopic == tag
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (isSel) RoyalGold else EmeraldSurface,
+                                border = BorderStroke(1.1.dp, BrightGold),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        selectedTopic = if (selectedTopic == tag) null else tag
+                                    }
+                            ) {
+                                Text(
+                                    text = tag,
+                                    color = if (isSel) EmeraldDeep else SoftChampagne,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Cards 1-3: Today's 3 Authentic Facts
                 itemsIndexed(facts) { index, fact ->
-                    RoyalCard(borderColor = DAILY_INFO_ACCENT.copy(alpha = 0.8f)) {
+                    RoyalCard(borderColor = BrightGold.copy(alpha = 0.88f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(CircleShape)
-                                    .background(DAILY_INFO_ACCENT),
+                                    .background(BrightGold),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = "${index + 1}",
-                                    color = ObsidianBlack,
+                                    color = EmeraldDeep,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp
                                 )
@@ -476,8 +568,11 @@ fun DailyInfoScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = fact.title,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = BrightGold,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFamily = AmiriFontFamily,
+                                    color = BrightGold,
+                                    fontSize = 20.sp
+                                ),
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -485,32 +580,61 @@ fun DailyInfoScreen(
                         Text(
                             text = fact.explanation,
                             color = IvoryText,
-                            lineHeight = 22.sp
+                            fontSize = 15.sp,
+                            lineHeight = 24.sp
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = OnyxSurface,
-                            border = BorderStroke(1.dp, EmeraldBright.copy(alpha = 0.65f)),
+                            color = EmeraldDeep.copy(alpha = 0.72f),
+                            border = BorderStroke(0.9.dp, RoyalGold.copy(alpha = 0.55f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Text("الأجر والثواب: ${fact.reward}", color = EmeraldBright, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                                Text("الدليل الصحيح: ${fact.evidence}", color = SoftChampagne, fontSize = 13.sp, lineHeight = 20.sp)
+                                Text("الدليل الصحيح: ${fact.evidence}", color = SoftChampagne, fontSize = 13.sp, lineHeight = 21.sp)
                             }
                         }
                         Spacer(modifier = Modifier.height(10.dp))
                         Royal3DButton(
                             text = "حفظ المعلومة في خزانة الحفظ",
                             icon = Icons.Filled.BookmarkAdd,
-                            goldPrimary = true,
+                            goldPrimary = false,
                             onClick = { onSaveFact(fact) },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
 
-                item { Spacer(modifier = Modifier.height(14.dp)) }
+                // Card #4: Daily Practical Action Challenge
+                item {
+                    RoyalCard(
+                        borderColor = BrightGold,
+                        containerColor = EmeraldCardElevated
+                    ) {
+                        Text(
+                            text = "تحدّي العمل الصالح لليوم${if (selectedTopic != null) " ($selectedTopic)" else ""}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = BrightGold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "حافظ اليوم على قراءة آية الكرسي بعد كل صلاة مكتوبة، مع قول «سبحان الله وبحمده» ١٠٠ مرة صباحاً ومساءً لتُحط الخطايا وتُملأ صحيفتك بركة.",
+                            color = SoftChampagne,
+                            lineHeight = 23.sp,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+
+                item {
+                    IllustrativeConceptBanner(
+                        drawableRes = R.drawable.img_illust_daily_reflection_1797073696050,
+                        title = "ثمرة المعلومة في العمل والعبادة",
+                        subtitle = "ربط المعرفة الشرعية اليومية بالتطبيق العملي يزيد الخشوع والبركة.",
+                        accentColor = BrightGold
+                    )
+                }
             }
         }
     }

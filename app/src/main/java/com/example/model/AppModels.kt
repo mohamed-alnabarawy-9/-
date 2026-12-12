@@ -285,21 +285,41 @@ data class VoiceQualityResult(
     val expertAdvice: String
 )
 
+data class CuratedDua(
+    val id: String,
+    val categoryAr: String,
+    val title: String,
+    val arabicText: String,
+    val source: String,
+    val virtue: String
+)
+
+data class SweetVoiceTrack(
+    val id: String,
+    val titleAr: String,
+    val reciterName: String,
+    val maqamAr: String,
+    val surahNumber: Int,
+    val ayahNumber: Int,
+    val durationLabel: String
+)
+
 enum class AppSection(
     val route: String,
     val titleAr: String,
     val shortDescAr: String
 ) {
-    QURAN("quran", "القرآن الكريم", "تلاوة المصحف الشريف بأعذب الأصوات وتقليب الصفحات وتمييز الآيات"),
-    VISUAL_TAFSIR("visual_tafsir", "التفسير المرئي", "مشاهد قصصية متتابعة تحاكي الآيات أثناء تلاوتها بأدب شرعي"),
-    RECITATION_TEST("recitation_test", "التسميع للشيخ", "اختر السورة وسمّع بصوتك للشيخ الذكي مع تصحيح فوري لحفظك"),
-    VOICE_QUALITY("voice_quality", "الصوت والجودة", "اختر الآية وسمّعها لتحكيم التجويد والترتيل والمقامات وتقييم الأداء"),
-    CONCEPT_CORRECTION("concept_correction", "تصحيح المفاهيم", "مراجعة العادات اليومية وتصويب الأخطاء الشائعة بالدليل الصحيح"),
-    DAILY_INFO("daily_info", "المعلومة اليومية", "ثلاث معلومات إيمانية متجددة كل ليلة بأجرها ودليلها"),
-    SHEIKH("sheikh", "قسم الشيخ", "اسأل في أمور الدين واحصل على شرح علمي موثق وميسّر"),
-    HADITH("hadith", "قسم الأحاديث", "أبواب حديثية جاهزة وأحاديث مسموعة وشرحها والأجور العظيمة"),
-    DUA("dua", "قسم الدعاء", "اعرض حاجتك لترشيح الدعاء المناسب ومعرفة أوقات إجابته"),
-    DAILY_GROWTH("daily_growth", "ازدياد المعلومية", "رتّب يومك ومهامك حول مواقيت الصلاة بحوار ذكي"),
-    PRAYERS("prayers", "قسم الصلوات", "مواقيت دقيقة، نداء للصلاة، فوائد الصلاة بالصوت، والأذكار"),
-    SAVED("saved", "خانة الحفظ", "مكتبتك الخاصة للآيات والأدعية والأحاديث والمعلومات المحفوظة")
+    QURAN("quran", "القرآن الكريم", "قراءة وتلاوة وتفسير صفحات المصحف بسهولة"),
+    VISUAL_TAFSIR("visual_tafsir", "التفسير المرئي", "مشاهدة شرح مرئي للسور والآيات المختارة"),
+    CONCEPT_CORRECTION("concept_correction", "تصحيح المفاهيم", "تصحيح العادات اليومية بدليلها الصحيح"),
+    DAILY_INFO("daily_info", "المعلومات اليومية", "معلومات وأجور متجددة يومياً بدليلها"),
+    SHEIKH("sheikh", "قسم الشيخ", "أسئلة وأجوبة شرعية مشروحة بوضوح"),
+    HADITH("hadith", "قسم الأحاديث", "أحاديث نبوية مختارة ومسموعة مع شرحها"),
+    DUA("dua", "الدعاء", "أدعية مناسبة لحاجتك وأوقاتها المستحبة"),
+    DAILY_GROWTH("daily_growth", "الازدياد المعلوماتي", "تنظيم يومك ومواعيدك مع أوقات الصلاة"),
+    PRAYERS("prayers", "قسم الصلوات", "مواقيت الصلاة والتنبيهات والأذكار وأحكامها"),
+    VOICE_QUALITY("voice_quality", "الصوت العذب", "تلاوات هادئة وتحكيم التجويد والمقامات"),
+    RECITATION_TEST("recitation_test", "التسميع للشيخ", "اختبر حفظك للقرآن مع تصحيح فوري دقيق"),
+    SAVED("saved", "التقييم والحفظ", "تقييم الأصوات وخزانة المفضلة والمحفوظات")
 }
+

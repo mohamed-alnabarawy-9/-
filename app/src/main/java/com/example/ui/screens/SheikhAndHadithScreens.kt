@@ -1,7 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -31,8 +32,6 @@ import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,12 +46,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -64,23 +66,24 @@ import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
 import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldCardElevated
+import com.example.ui.theme.EmeraldDarkText
+import com.example.ui.theme.EmeraldDeep
+import com.example.ui.theme.EmeraldSurface
+import com.example.ui.theme.EmeraldVelvet
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.IvoryText
-import com.example.ui.theme.MutedSandText
-import com.example.ui.theme.ObsidianBlack
-import com.example.ui.theme.OnyxElevated
+import com.example.ui.theme.MintCreamCard
+import com.example.ui.theme.ParchmentDarkText
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.SoftChampagne
 import com.example.viewmodel.AiTaskState
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
-private val SHEIKH_TOPICS = listOf(
-    "ما شروط صحة الوضوء والصلاة؟",
-    "ما فضل الصدقة الجارية وأبوابها؟",
-    "كيف أحافظ على الخشوع في الصلاة؟",
-    "ما هي أذكار التحصين اليومية؟"
+private val SHEIKH_PILL_TOPICS = listOf(
+    "الزكاة" to "ما هي شروط ومقادير الزكاة الواجبة؟",
+    "الصيام" to "ما هي مبطلات الصيام وآدابه المستحبة؟",
+    "أحكام الصلاة" to "ما هي شروط وأركان الصلاة والخشوع فيها؟",
+    "الوضوء" to "ما هي فرائض الوضوء ونواقضه؟"
 )
 
 @Composable
@@ -95,8 +98,7 @@ fun SheikhScreen(
     var input by remember { mutableStateOf("") }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Warm classical Islamic library environment
-        NatureBackdrop(drawableRes = R.drawable.img_bg_sheikh_library)
+        EmeraldIslamicBackdrop(overlayImageRes = R.drawable.img_bg_sheikh_library, overlayAlpha = 0.30f)
 
         Column(
             modifier = Modifier
@@ -105,8 +107,8 @@ fun SheikhScreen(
                 .imePadding()
         ) {
             DistinctSectionTopBar(
-                title = "مجلس الشيخ والإفتاء",
-                subtitle = "دار الحكمة للأسئلة الشرعية والفقهية فقط",
+                title = "قسم الأسئلة والشيوخ",
+                subtitle = "اسأل عالماً موثقاً — جواب مبني على الكتاب والسنة",
                 accentColor = BrightGold,
                 onBack = onBack,
                 trailingContent = {
@@ -114,147 +116,202 @@ fun SheikhScreen(
                 }
             )
 
-            // Quick Religious Topics Ribbon
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(SHEIKH_TOPICS) { topic ->
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = ObsidianBlack.copy(alpha = 0.90f),
-                        border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.7f)),
-                        modifier = Modifier.clickable(enabled = !isStreaming) {
-                            onSendQuestion(topic)
-                        }
-                    ) {
-                        Text(
-                            text = topic,
-                            color = SoftChampagne,
-                            fontSize = 11.5.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-            }
-
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
-                contentPadding = PaddingValues(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Backlit Classical Scholar Library Header Image
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.3.dp, RoyalGold),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth().height(145.dp)) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_bg_sheikh_library),
+                                contentDescription = "مجلس الشيخ والإفتاء",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Transparent, EmeraldDeep.copy(alpha = 0.85f))
+                                        )
+                                    )
+                            )
+                            Text(
+                                text = "مجلس الفتوى والعلم الموثوق من الكتاب والسنة",
+                                color = BrightGold,
+                                fontFamily = AmiriFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(10.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Warm Mint-Cream Ornate Scalloped Question Box ("اكتب سؤالك" + "اسأل الشيخ")
+                item {
+                    OrnateParchmentCard(
+                        backgroundColor = MintCreamCard,
+                        borderColor = RoyalGold
+                    ) {
+                        Text(
+                            text = "اكتب سؤالك للشيخ",
+                            fontFamily = AmiriFontFamily,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldDarkText,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = input,
+                            onValueChange = { input = it },
+                            placeholder = { Text("اكتب سؤالك في الفقه أو العقيدة أو التفسير...", color = Color(0xFF4A6657)) },
+                            minLines = 2,
+                            maxLines = 4,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sheikh_question_input"),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = EmeraldAccent,
+                                unfocusedBorderColor = DeepBronzeGold,
+                                focusedTextColor = EmeraldDarkText,
+                                unfocusedTextColor = EmeraldDarkText
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        if (isStreaming) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(color = EmeraldDarkText, modifier = Modifier.size(24.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("يُعدّ الشيخ الجواب العلمي...", color = EmeraldDarkText, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Royal3DButton(
+                                text = "اسأل الشيخ",
+                                icon = Icons.Filled.RecordVoiceOver,
+                                goldPrimary = true,
+                                testTag = "sheikh_send_button",
+                                onClick = {
+                                    val q = input
+                                    if (q.isNotBlank()) {
+                                        input = ""
+                                        onSendQuestion(q)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
+                // 3+ Populated Gold-Bordered Emerald Topic Pills ("الزكاة", "الصيام", "أحكام الصلاة")
+                item {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(SHEIKH_PILL_TOPICS) { (label, prompt) ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = EmeraldCardElevated,
+                                border = BorderStroke(1.2.dp, BrightGold),
+                                modifier = Modifier.clickable(enabled = !isStreaming) {
+                                    onSendQuestion(prompt)
+                                }
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = BrightGold,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (errorMsg != null) {
+                    item {
+                        RoyalCard(borderColor = ErrorCrimson) {
+                            Text(errorMsg, color = ErrorCrimson, fontSize = 13.sp)
+                        }
+                    }
+                }
+
+                // Conversation Bubbles
                 items(messages, key = { it.id }) { msg ->
                     val borderColor = when {
                         msg.isOutOfScopeWarning -> ErrorCrimson
                         msg.isUser -> EmeraldBright
                         else -> BrightGold
                     }
-                    val bgColor = when {
-                        msg.isOutOfScopeWarning -> ObsidianBlack.copy(alpha = 0.95f)
-                        msg.isUser -> Color(0xFF10241E).copy(alpha = 0.94f)
-                        else -> Color(0xFF1A150B).copy(alpha = 0.94f)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = bgColor,
-                        border = BorderStroke(1.2.dp, borderColor),
-                        modifier = Modifier.fillMaxWidth()
+                    RoyalCard(
+                        borderColor = borderColor,
+                        containerColor = if (msg.isUser) EmeraldCardElevated.copy(alpha = 0.95f) else EmeraldDeep.copy(alpha = 0.94f)
                     ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (msg.isOutOfScopeWarning) {
-                                        Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = ErrorCrimson, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                    }
-                                    Text(
-                                        text = if (msg.isUser) "سؤالك للشيخ" else "الشيخ العالم — الدين الإسلامي",
-                                        color = if (msg.isOutOfScopeWarning) ErrorCrimson else if (msg.isUser) EmeraldBright else BrightGold,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp
-                                    )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (msg.isOutOfScopeWarning) {
+                                    Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = ErrorCrimson, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                 }
-                                if (!msg.isUser && !msg.isOutOfScopeWarning && msg.id != "welcome" && msg.text != "...") {
-                                    IconButton(
-                                        onClick = { onSaveAnswer(msg.text) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(Icons.Filled.BookmarkAdd, contentDescription = "حفظ الإجابة", tint = RoyalGold, modifier = Modifier.size(18.dp))
-                                    }
+                                Text(
+                                    text = if (msg.isUser) "سؤالك للشيخ" else "الشيخ العالم — الدين الإسلامي",
+                                    color = if (msg.isOutOfScopeWarning) ErrorCrimson else if (msg.isUser) EmeraldBright else BrightGold,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            if (!msg.isUser && !msg.isOutOfScopeWarning && msg.id != "welcome" && msg.text != "...") {
+                                IconButton(
+                                    onClick = { onSaveAnswer(msg.text) },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(Icons.Filled.BookmarkAdd, contentDescription = "حفظ الإجابة", tint = BrightGold, modifier = Modifier.size(19.dp))
                                 }
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = msg.text,
-                                color = if (msg.isOutOfScopeWarning) ErrorCrimson else IvoryText,
-                                lineHeight = 24.sp
-                            )
                         }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = msg.text,
+                            color = if (msg.isOutOfScopeWarning) ErrorCrimson else IvoryText,
+                            fontSize = 15.5.sp,
+                            lineHeight = 26.sp
+                        )
                     }
                 }
-            }
 
-            if (errorMsg != null) {
-                Text(
-                    text = errorMsg,
-                    color = ErrorCrimson,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
-            }
-
-            // Scholar Desk Input Bar
-            Surface(
-                color = ObsidianBlack.copy(alpha = 0.95f),
-                border = BorderStroke(1.2.dp, RoyalGold),
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        placeholder = { Text("اكتب سؤالك في الفقه أو العقيدة أو التفسير...", color = MutedSandText) },
-                        maxLines = 3,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("sheikh_question_input"),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = BrightGold,
-                            unfocusedBorderColor = DeepBronzeGold,
-                            focusedTextColor = IvoryText,
-                            unfocusedTextColor = IvoryText
-                        )
+                item {
+                    IllustrativeConceptBanner(
+                        drawableRes = R.drawable.img_illust_hadith_sanad_1797073692910,
+                        title = "أمانة الفتوى والدليل الشرعي",
+                        subtitle = "كل إجابة تقتصر على المسائل الشرعية والفقهية المستندة إلى الكتاب والسنة.",
+                        accentColor = BrightGold
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    if (isStreaming) {
-                        CircularProgressIndicator(color = RoyalGold, modifier = Modifier.size(32.dp))
-                    } else {
-                        IconButton(
-                            onClick = {
-                                val q = input
-                                input = ""
-                                onSendQuestion(q)
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("sheikh_send_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "إرسال السؤال", tint = BrightGold)
-                        }
-                    }
                 }
             }
         }
@@ -278,7 +335,7 @@ fun HadithScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        NatureBackdrop(drawableRes = R.drawable.img_bg_sheikh_library)
+        EmeraldIslamicBackdrop()
 
         Column(
             modifier = Modifier
@@ -286,94 +343,88 @@ fun HadithScreen(
                 .navigationBarsPadding()
         ) {
             DistinctSectionTopBar(
-                title = "موسوعة الحديث النبوي",
+                title = "قِسْمُ الأَحَادِيثِ",
                 subtitle = "صحيح السنة النبوية بشرحها وتخريجها",
-                accentColor = EmeraldBright,
+                accentColor = BrightGold,
                 onBack = onBack,
                 trailingContent = {
-                    Icon(Icons.Filled.AutoStories, contentDescription = null, tint = EmeraldBright, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Filled.AutoStories, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
                 }
             )
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 12.dp),
+                contentPadding = PaddingValues(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Nabawi Geometric Star Medallion Hero
+                // Mint-Cream Rounded Search Pill ("البحث عن حديث")
                 item {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    NabawiManuscriptHero()
-                }
-
-                // Ready-to-browse categories
-                item {
-                    Text(
-                        text = "أبواب الأحاديث الجاهزة للتصفح",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = BrightGold
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(IslamicStaticCatalog.hadithCategories) { cat ->
-                            val selected = cat.id == selectedCategoryId
-                            FilterChip(
-                                selected = selected,
-                                onClick = { selectedCategoryId = cat.id },
-                                label = { Text(cat.titleAr, fontWeight = FontWeight.Bold) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = EmeraldAccent,
-                                    selectedLabelColor = IvoryText,
-                                    containerColor = ObsidianBlack.copy(alpha = 0.9f),
-                                    labelColor = IvoryText
-                                )
-                            )
-                        }
-                    }
-                }
-
-                // Search or Explain Hadith
-                item {
-                    RoyalCard(borderColor = EmeraldBright.copy(alpha = 0.7f)) {
-                        Text(
-                            text = "اسأل عن حديث أو اطلب شرحه وتخريجه",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = BrightGold
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
+                    OrnateParchmentCard(
+                        backgroundColor = MintCreamCard,
+                        borderColor = RoyalGold,
+                        contentPadding = PaddingValues(12.dp)
+                    ) {
                         OutlinedTextField(
                             value = customTopicInput,
                             onValueChange = { customTopicInput = it },
-                            label = { Text("مثال: أحاديث الصدقة، أو اشرح حديث (إنما الأعمال بالنيات)") },
-                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = EmeraldBright) },
+                            placeholder = { Text("البحث عن حديث أو موضوع...", color = Color(0xFF4A6657)) },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = DeepBronzeGold) },
+                            singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("hadith_query_input"),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = EmeraldBright,
-                                unfocusedBorderColor = DeepBronzeGold,
-                                focusedTextColor = IvoryText,
-                                unfocusedTextColor = IvoryText
+                                focusedBorderColor = EmeraldAccent,
+                                unfocusedBorderColor = RoyalGold,
+                                focusedTextColor = EmeraldDarkText,
+                                unfocusedTextColor = EmeraldDarkText
                             )
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             Royal3DButton(
-                                text = "بحث / شرح",
+                                text = "بحث وشرح الحديث",
                                 goldPrimary = true,
                                 testTag = "hadith_search_button",
-                                onClick = { onQueryHadithAi(customTopicInput) },
+                                onClick = {
+                                    val q = customTopicInput.ifBlank { "أحاديث صحيحة في الأخلاق والذكر" }
+                                    onQueryHadithAi(q)
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                             Royal3DButton(
-                                text = "أحاديث أجر عالٍ",
+                                text = "أجور عظيمة",
                                 goldPrimary = false,
                                 onClick = {
                                     onQueryHadithAi("اذكر لي ٣ أحاديث صحيحة ذات أجر عظيم ومضاعف مع شرحها الميسر وتخريجها.")
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(0.9f)
                             )
+                        }
+                    }
+                }
+
+                // 5 Populated Category Pill Tabs (plus any remaining scrollable)
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        items(IslamicStaticCatalog.hadithCategories) { cat ->
+                            val selected = cat.id == selectedCategoryId
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) RoyalGold else EmeraldSurface.copy(alpha = 0.94f),
+                                border = BorderStroke(1.2.dp, if (selected) BrightGold else RoyalGold.copy(alpha = 0.7f)),
+                                modifier = Modifier.clickable { selectedCategoryId = cat.id }
+                            ) {
+                                Text(
+                                    text = cat.titleAr,
+                                    color = if (selected) EmeraldDeep else SoftChampagne,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -381,9 +432,9 @@ fun HadithScreen(
                 when (hadithAiState) {
                     AiTaskState.Loading -> {
                         item {
-                            RoyalCard(borderColor = EmeraldBright) {
+                            RoyalCard(borderColor = BrightGold) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CircularProgressIndicator(color = EmeraldBright, modifier = Modifier.size(22.dp))
+                                    CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Text("جارٍ البحث والتحقق من صحة الأحاديث...", color = BrightGold)
                                 }
@@ -399,14 +450,14 @@ fun HadithScreen(
                     }
                     is AiTaskState.Success -> {
                         item {
-                            RoyalCard(borderColor = BrightGold) {
-                                Text("نتيجة البحث والشرح الحديثي", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                            OrnateParchmentCard(backgroundColor = MintCreamCard, borderColor = BrightGold) {
+                                Text("نتيجة البحث والشرح الحديثي", style = MaterialTheme.typography.titleMedium, color = EmeraldDarkText)
                                 Spacer(modifier = Modifier.height(6.dp))
-                                Text(hadithAiState.data, color = IvoryText, lineHeight = 23.sp)
+                                Text(hadithAiState.data, color = ParchmentDarkText, lineHeight = 23.sp)
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     Royal3DButton(
-                                        text = "استماع بصوت طبيعي",
+                                        text = "استماع",
                                         icon = Icons.AutoMirrored.Filled.VolumeUp,
                                         goldPrimary = false,
                                         onClick = { onSpeakHadith(hadithAiState.data) },
@@ -416,20 +467,19 @@ fun HadithScreen(
                                         text = "حفظ",
                                         icon = Icons.Filled.BookmarkAdd,
                                         goldPrimary = true,
-                                        onClick = {
-                                            onSaveHadith("بحث حديثي", hadithAiState.data, "قسم الأحاديث")
-                                        },
+                                        onClick = { onSaveHadith("بحث حديثي", hadithAiState.data, "قسم الأحاديث") },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
                             }
                         }
                     }
-                    AiTaskState.Idle -> {}
+                    AiTaskState.Idle -> Unit
                 }
 
+                // Mint-Cream Gold-Bordered Cards with Open Book Gold Icon & Populated Content
                 items(filteredHadiths, key = { it.id }) { h ->
-                    HadithCardItem(
+                    HadithMintCardItem(
                         entry = h,
                         isExpanded = expandedHadithId == h.id,
                         onToggleExpand = {
@@ -445,57 +495,21 @@ fun HadithScreen(
                     )
                 }
 
-                item { Spacer(modifier = Modifier.height(14.dp)) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NabawiManuscriptHero() {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF0E1B16).copy(alpha = 0.92f),
-        border = BorderStroke(1.2.dp, EmeraldBright.copy(alpha = 0.7f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Canvas(modifier = Modifier.size(52.dp)) {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val rOuter = size.minDimension * 0.44f
-                val rInner = rOuter * 0.55f
-                val star = Path()
-                for (i in 0 until 16) {
-                    val r = if (i % 2 == 0) rOuter else rInner
-                    val ang = (i * PI / 8.0) - PI / 2.0
-                    val x = cx + (cos(ang) * r).toFloat()
-                    val y = cy + (sin(ang) * r).toFloat()
-                    if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
+                item {
+                    IllustrativeConceptBanner(
+                        drawableRes = R.drawable.img_illust_hadith_sanad_1797073692910,
+                        title = "توثيق السند والمتن والأثر",
+                        subtitle = "كل حديث موثق بالراوي والدرجة العلمية مع بيان ثوابه وأثره العملي.",
+                        accentColor = BrightGold
+                    )
                 }
-                star.close()
-                drawPath(star, color = EmeraldBright.copy(alpha = 0.28f))
-                drawPath(star, color = BrightGold, style = Stroke(width = 2f))
-                drawCircle(color = BrightGold, radius = 4f, center = Offset(cx, cy))
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text("مخطوطة السنة النبوية المطهرة", color = BrightGold, fontWeight = FontWeight.Bold)
-                Text(
-                    text = "أحاديث صحيحة وحسنة موثقة بالمخرج والراوي وشرح الأجور.",
-                    color = SoftChampagne,
-                    fontSize = 12.sp
-                )
             }
         }
     }
 }
 
 @Composable
-private fun HadithCardItem(
+private fun HadithMintCardItem(
     entry: HadithEntry,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
@@ -503,69 +517,97 @@ private fun HadithCardItem(
     onDeepExplain: () -> Unit,
     onSave: () -> Unit
 ) {
-    RoyalCard(borderColor = EmeraldBright.copy(alpha = 0.6f)) {
-        Text(
-            text = entry.text,
-            fontFamily = AmiriFontFamily,
-            fontSize = 20.sp,
-            lineHeight = 32.sp,
-            color = BrightGold
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = OnyxElevated,
-                border = BorderStroke(0.8.dp, DeepBronzeGold)
-            ) {
+    OrnateParchmentCard(
+        backgroundColor = MintCreamCard,
+        borderColor = RoyalGold
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                contentDescription = null,
+                tint = DeepBronzeGold,
+                modifier = Modifier.size(34.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = entry.narrator,
-                    color = SoftChampagne,
-                    fontSize = 11.5.sp,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = EmeraldAccent.copy(alpha = 0.35f),
-                border = BorderStroke(0.8.dp, EmeraldBright)
-            ) {
-                Text(
-                    text = entry.grade,
-                    color = EmeraldBright,
-                    fontSize = 11.5.sp,
+                    text = entry.text,
+                    fontFamily = AmiriFontFamily,
+                    fontSize = 19.sp,
+                    lineHeight = 31.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    color = EmeraldDarkText
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Brush.horizontalGradient(listOf(RoyalGold, Color.Transparent)))
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = EmeraldVelvet
+                    ) {
+                        Text(
+                            text = entry.narrator,
+                            color = SoftChampagne,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = DeepBronzeGold.copy(alpha = 0.22f),
+                        border = BorderStroke(0.9.dp, DeepBronzeGold)
+                    ) {
+                        Text(
+                            text = entry.grade,
+                            color = EmeraldDarkText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
         }
+
         Spacer(modifier = Modifier.height(8.dp))
         Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = OnyxElevated,
-            border = BorderStroke(0.8.dp, EmeraldBright.copy(alpha = 0.6f)),
+            shape = RoundedCornerShape(12.dp),
+            color = EmeraldDeep.copy(alpha = 0.08f),
+            border = BorderStroke(0.9.dp, EmeraldAccent.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
                 text = "الأجر والفائدة: ${entry.rewardOrLesson}",
-                color = EmeraldBright,
+                color = EmeraldDarkText,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(10.dp)
             )
         }
+
         if (isExpanded) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = "التفسير الميسّر: ${entry.briefExplanation}",
-                color = IvoryText,
+                color = ParchmentDarkText,
+                fontSize = 14.sp,
                 lineHeight = 22.sp
             )
         }
+
         Spacer(modifier = Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Royal3DButton(
                 text = "استماع",
@@ -575,12 +617,10 @@ private fun HadithCardItem(
                 modifier = Modifier.weight(1f)
             )
             Royal3DButton(
-                text = if (isExpanded) "شرح موسع" else "التفسير",
+                text = if (isExpanded) "شرح أوسع" else "التفسير",
                 icon = Icons.Filled.MenuBook,
                 goldPrimary = false,
-                onClick = {
-                    if (!isExpanded) onToggleExpand() else onDeepExplain()
-                },
+                onClick = { if (!isExpanded) onToggleExpand() else onDeepExplain() },
                 modifier = Modifier.weight(1f)
             )
             Royal3DButton(

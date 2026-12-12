@@ -262,7 +262,10 @@ fun VisualTafsirScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        NatureBackdrop(drawableRes = R.drawable.img_bg_tafsir_cosmos)
+        EmeraldIslamicBackdrop(
+            overlayImageRes = R.drawable.img_bg_tafsir_cosmos,
+            overlayAlpha = 0.24f
+        )
 
         Column(
             modifier = Modifier
@@ -292,8 +295,8 @@ fun VisualTafsirScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 10.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // 1. Video Setup & Scope Selection Studio
                 RoyalCard(borderColor = BrightGold) {
@@ -477,19 +480,12 @@ fun VisualTafsirScreen(
                 // 2. Video Player & Storyboard Area
                 when (visualTafsirState) {
                     AiTaskState.Idle -> {
-                        RoyalCard {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Movie, contentDescription = null, tint = BrightGold)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("مسرح الفيديو القرآني الموثق", style = MaterialTheme.typography.titleMedium, color = BrightGold)
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "اختر أي سورة من القرآن الكريم كاملةً أو حدّد آية بعينها لإنتاج فيديو تفسير مرئي متسلسل يجمع بين المناظر الطبيعية المتحركة، التسميات التوضيحية، تلاوة الآيات، والشرح الصوتي المنطوق مع التزام كامل بالأدب الشرعي (يرمز للأنبياء بالنور الوقور دون تجسيد).",
-                                color = IvoryText,
-                                lineHeight = 23.sp
-                            )
-                        }
+                        IllustrativeConceptBanner(
+                            drawableRes = R.drawable.img_bg_tafsir_cosmos,
+                            title = "مسرح الفيديو القرآني الموثق",
+                            subtitle = "اختر أي سورة كاملة أو آية محددة لإنتاج مشاهد تفسير مرئية متسلسلة مع التلاوة والشرح الصوتي المنطوق والالتزام التام بالأدب الشرعي.",
+                            accentColor = BrightGold
+                        )
                     }
 
                     AiTaskState.Loading -> {

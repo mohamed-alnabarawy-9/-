@@ -5,6 +5,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,12 +17,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mosque
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,11 +42,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -62,10 +80,10 @@ import com.example.ui.screens.ConceptCorrectionScreen
 import com.example.ui.screens.DailyGrowthScreen
 import com.example.ui.screens.DailyInfoScreen
 import com.example.ui.screens.DuaScreen
+import com.example.ui.screens.EmeraldIslamicBackdrop
 import com.example.ui.screens.FirstTimeOnboardingScreen
 import com.example.ui.screens.HadithScreen
 import com.example.ui.screens.HomeDashboardScreen
-import com.example.ui.screens.NatureBackdrop
 import com.example.ui.screens.PrayersScreen
 import com.example.ui.screens.QuranScreen
 import com.example.ui.screens.RecitationTestScreen
@@ -79,7 +97,11 @@ import com.example.ui.screens.VoiceQualityScreen
 import com.example.ui.theme.AldeenAlIslamiTheme
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
+import com.example.ui.theme.DeepBronzeGold
+import com.example.ui.theme.EmeraldDeep
+import com.example.ui.theme.EmeraldVelvet
 import com.example.ui.theme.IvoryText
+import com.example.ui.theme.MutedSandText
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.SoftChampagne
@@ -157,7 +179,7 @@ fun AppNavigation() {
     when (val pState = profileState) {
         DataUiState.Loading -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                NatureBackdrop(drawableRes = R.drawable.img_nature_mountains_sunrise)
+                EmeraldIslamicBackdrop()
                 RoyalCard(modifier = Modifier.padding(24.dp)) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -177,7 +199,7 @@ fun AppNavigation() {
 
         is DataUiState.Error -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                NatureBackdrop(drawableRes = R.drawable.img_nature_mountains_sunrise)
+                EmeraldIslamicBackdrop()
                 RoyalCard(modifier = Modifier.padding(24.dp)) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -525,7 +547,9 @@ fun AppNavigation() {
                                 onSaveDua = { title, content, ref ->
                                     userVm.saveItemToVault(SavedCategory.DUA, title, content, ref)
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenSaved = { navController.navigate(AppSection.SAVED.route) },
+                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
 
@@ -577,7 +601,9 @@ fun AppNavigation() {
                                 onSaveAdhkar = { title, content ->
                                     userVm.saveItemToVault(SavedCategory.DUA, title, content, "أذكار الصلاة")
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenSaved = { navController.navigate(AppSection.SAVED.route) },
+                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
 
@@ -592,59 +618,182 @@ fun AppNavigation() {
                                     navController.navigate(AppSection.QURAN.route)
                                 },
                                 onSpeakText = { txt -> soundEngine.speakArabic(txt, gender) },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
                     }
                 }
 
-                // "قوم صلي" Prayer Wake Alert Modal
+                // Fullscreen "قوم صلي" Ornate Mosque Prayer Wake Alert Overlay (matching d6a2b190.jpeg)
                 val activeAlert = prayerWakeAlert
                 if (activeAlert != null) {
-                    AlertDialog(
+                    Dialog(
                         onDismissRequest = { userVm.dismissPrayerWakeAlert() },
-                        containerColor = ObsidianBlack,
-                        title = {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Filled.Mosque, contentDescription = null, tint = BrightGold, modifier = Modifier.size(28.dp))
-                                Text(
-                                    text = "قوم صلي • حان وقت صلاة ${activeAlert.nameAr}",
-                                    style = MaterialTheme.typography.titleLarge.copy(color = BrightGold, fontWeight = FontWeight.Bold)
-                                )
-                            }
-                        },
-                        text = {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = ObsidianBlack,
-                                border = BorderStroke(1.dp, RoyalGold)
+                        properties = DialogProperties(usePlatformDefaultWidth = false)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(EmeraldDeep)
+                                .pointerInput(Unit) {
+                                    detectVerticalDragGestures { _, dragAmount ->
+                                        if (dragAmount > 28f || dragAmount < -28f) {
+                                            userVm.dismissPrayerWakeAlert()
+                                        }
+                                    }
+                                }
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_bg_prayer_mihrab),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                EmeraldDeep.copy(alpha = 0.72f),
+                                                Color(0xFF3E2D0F).copy(alpha = 0.38f),
+                                                EmeraldDeep.copy(alpha = 0.90f)
+                                            )
+                                        )
+                                    )
+                            )
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(
+                                        imageVector = Icons.Filled.NotificationsActive,
+                                        contentDescription = "تنبيه الصلاة",
+                                        tint = BrightGold,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
                                     Text(
-                                        text = "حيّ على الصلاة، حيّ على الفلاح",
-                                        fontFamily = AmiriFontFamily,
-                                        fontSize = 22.sp,
-                                        color = SoftChampagne,
-                                        textAlign = TextAlign.Center,
+                                        text = "اللَّهُ أَكْبَرُ",
+                                        style = MaterialTheme.typography.displayLarge.copy(
+                                            fontFamily = AmiriFontFamily,
+                                            color = BrightGold,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 48.sp
+                                        ),
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+
+                                // Ornate Golden Filigree Center Frame
+                                Surface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = EmeraldDeep.copy(alpha = 0.78f),
+                                    border = BorderStroke(1.8.dp, BrightGold),
+                                    shadowElevation = 14.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        Canvas(modifier = Modifier.matchParentSize()) {
+                                            val inset = 7.dp.toPx()
+                                            drawRoundRect(
+                                                color = RoyalGold.copy(alpha = 0.55f),
+                                                topLeft = Offset(inset, inset),
+                                                size = Size(size.width - inset * 2f, size.height - inset * 2f),
+                                                cornerRadius = CornerRadius(16.dp.toPx(), 16.dp.toPx()),
+                                                style = Stroke(width = 1.dp.toPx())
+                                            )
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 18.dp, vertical = 22.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Mosque,
+                                                contentDescription = null,
+                                                tint = BrightGold,
+                                                modifier = Modifier.size(34.dp)
+                                            )
+                                            Text(
+                                                text = "قوم صلي • حان وقت صلاة ${activeAlert.nameAr}",
+                                                style = MaterialTheme.typography.headlineMedium.copy(
+                                                    fontFamily = AmiriFontFamily,
+                                                    color = BrightGold,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 25.sp
+                                                ),
+                                                textAlign = TextAlign.Center
+                                            )
+                                            Text(
+                                                text = "حيّ على الصلاة، حيّ على الفلاح",
+                                                fontFamily = AmiriFontFamily,
+                                                fontSize = 21.sp,
+                                                color = SoftChampagne,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = EmeraldVelvet,
+                                                border = BorderStroke(1.dp, RoyalGold)
+                                            ) {
+                                                Text(
+                                                    text = "${activeAlert.timeFormatted} • ${profile.locationCity}",
+                                                    color = BrightGold,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp,
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = activeAlert.rakaatInfo,
+                                                color = IvoryText,
+                                                fontSize = 13.sp,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Royal3DButton(
+                                        text = "توجهت للصلاة — إيقاف التنبيه",
+                                        goldPrimary = true,
+                                        testTag = "dismiss_prayer_wake_alert",
+                                        onClick = { userVm.dismissPrayerWakeAlert() },
                                         modifier = Modifier.fillMaxWidth()
                                     )
-                                    Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = "الموعد: ${activeAlert.timeFormatted}\n${activeAlert.rakaatInfo}",
-                                        color = IvoryText
+                                        text = "اسحب للإغلاق • Swipe to dismiss",
+                                        color = SoftChampagne.copy(alpha = 0.85f),
+                                        fontSize = 12.sp
+                                    )
+                                    Text(
+                                        text = "الدين الإسلامي",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontFamily = AmiriFontFamily,
+                                            color = RoyalGold,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     )
                                 }
                             }
-                        },
-                        confirmButton = {
-                            Royal3DButton(
-                                text = "توجهت للصلاة — إيقاف التنبيه",
-                                goldPrimary = true,
-                                onClick = { userVm.dismissPrayerWakeAlert() },
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
-                    )
+                    }
                 }
             }
         }

@@ -154,7 +154,7 @@ fun FirstTimeOnboardingScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        NatureBackdrop(drawableRes = R.drawable.img_nature_mountains_sunrise)
+        EmeraldIslamicBackdrop()
 
         Column(
             modifier = Modifier

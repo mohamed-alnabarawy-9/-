@@ -144,7 +144,7 @@ fun SettingsScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        NatureBackdrop(drawableRes = R.drawable.img_nature_dawn_sky)
+        EmeraldIslamicBackdrop()
 
         Column(modifier = Modifier.fillMaxSize()) {
             DistinctSectionTopBar(

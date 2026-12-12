@@ -10,22 +10,22 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-private val RoyalDarkColorScheme = darkColorScheme(
+private val RoyalEmeraldColorScheme = darkColorScheme(
     primary = RoyalGold,
-    onPrimary = ObsidianBlack,
+    onPrimary = EmeraldDarkText,
     primaryContainer = DeepBronzeGold,
     onPrimaryContainer = SoftChampagne,
     secondary = EmeraldAccent,
     onSecondary = IvoryText,
-    secondaryContainer = OnyxElevated,
+    secondaryContainer = EmeraldCardElevated,
     onSecondaryContainer = BrightGold,
     tertiary = BrightGold,
-    onTertiary = ObsidianBlack,
-    background = ObsidianBlack,
+    onTertiary = EmeraldDarkText,
+    background = EmeraldDeep,
     onBackground = IvoryText,
-    surface = RoyalCharcoal,
+    surface = EmeraldVelvet,
     onSurface = IvoryText,
-    surfaceVariant = OnyxSurface,
+    surfaceVariant = EmeraldSurface,
     onSurfaceVariant = MutedSandText,
     outline = RoyalGold,
     outlineVariant = DeepBronzeGold,
@@ -46,7 +46,7 @@ fun AldeenAlIslamiTheme(
 ) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MaterialTheme(
-            colorScheme = RoyalDarkColorScheme,
+            colorScheme = RoyalEmeraldColorScheme,
             typography = AppTypography,
             shapes = RoyalShapes,
             content = content
