@@ -1,0 +1,6 @@
+{
+  "name": "الدين الإسلامي",
+  "description": "رفيق يومي شامل للقرآن الكريم، المعرفة الدينية الموثقة، وتنظيم الحياة اليومية بطابع وقور فاخر.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

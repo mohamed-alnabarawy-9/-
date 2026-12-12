@@ -1,0 +1,262 @@
+package com.example.model
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+enum class UserGender(val labelAr: String) {
+    MALE("ذكر"),
+    FEMALE("أنثى");
+
+    companion object {
+        fun fromRaw(raw: String?): UserGender =
+            entries.firstOrNull { it.name == raw } ?: MALE
+    }
+}
+
+enum class SavedCategory(val labelAr: String) {
+    QURAN("القرآن الكريم"),
+    DUA("الأدعية"),
+    HADITH("الأحاديث"),
+    DAILY_INFO("المعلومة اليومية"),
+    CORRECTION("تصحيح المفاهيم"),
+    SHEIKH("قسم الشيخ"),
+    SCHEDULE("الجدول اليومي");
+
+    companion object {
+        fun fromRaw(raw: String?): SavedCategory =
+            entries.firstOrNull { it.name == raw } ?: DAILY_INFO
+    }
+}
+
+enum class HighlightColor(val labelAr: String) {
+    NONE("بدون تمييز"),
+    BLUE("خط أزرق"),
+    GOLD("ذهبي ملكي"),
+    GREEN("أخضر زمردي"),
+    RUBY("ياقوتي داكن");
+
+    companion object {
+        fun fromRaw(raw: String?): HighlightColor =
+            entries.firstOrNull { it.name == raw } ?: BLUE
+    }
+}
+
+enum class QuranFontStyle(val labelAr: String) {
+    AMIRI("الخط الأميري (مصحفي)"),
+    NOTO_NASKH("خط النسخ الواضح"),
+    TAJAWAL("خط تجوال الحديث");
+
+    companion object {
+        fun fromRaw(raw: String?): QuranFontStyle =
+            entries.firstOrNull { it.name == raw } ?: AMIRI
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val gender: String = UserGender.MALE.name,
+    val locationCity: String = "مكة المكرمة",
+    val locationCountry: String = "المملكة العربية السعودية",
+    val latitude: Double = 21.4225,
+    val longitude: Double = 39.8262,
+    val notifyPrayer: Boolean = true,
+    val notifyDailyInfo: Boolean = true,
+    val notifyDhikr: Boolean = true,
+    val ambientSoundEnabled: Boolean = true,
+    val preferredReciterId: String = "minshawi",
+    val preferredAdhanVoiceId: String = "makkah",
+    val quranFontStyle: String = QuranFontStyle.AMIRI.name,
+    val quranFontSizeSp: Long = 22L,
+    val onboardingCompleted: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SavedItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val category: String = SavedCategory.DAILY_INFO.name,
+    val title: String = "",
+    val content: String = "",
+    val reference: String = "",
+    val highlightColor: String = HighlightColor.GOLD.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class QuranBookmark(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val surahNumber: Long = 1L,
+    val ayahNumber: Long = 1L,
+    val surahName: String = "",
+    val ayahText: String = "",
+    val highlightColor: String = HighlightColor.BLUE.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DailySchedule(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val dateKey: String = "",
+    val summary: String = "",
+    val tasks: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class CityLocation(
+    val cityAr: String,
+    val countryAr: String,
+    val lat: Double,
+    val lon: Double,
+    val timezoneOffsetHours: Double
+)
+
+data class ReciterInfo(
+    val id: String,
+    val nameAr: String,
+    val originAr: String,
+    val styleAr: String,
+    val everyAyahFolder: String
+)
+
+data class AdhanVoiceInfo(
+    val id: String,
+    val nameAr: String,
+    val styleAr: String,
+    val streamUrl: String
+)
+
+data class SurahMeta(
+    val number: Int,
+    val nameAr: String,
+    val ayahCount: Int,
+    val revelationTypeAr: String,
+    val startPage: Int
+)
+
+data class QuranAyah(
+    val surahNumber: Int,
+    val surahName: String,
+    val ayahNumber: Int,
+    val text: String,
+    val page: Int
+)
+
+data class PrayerTimeEntry(
+    val id: String,
+    val nameAr: String,
+    val timeFormatted: String,
+    val hour: Int,
+    val minute: Int,
+    val isNext: Boolean,
+    val rakaatInfo: String
+)
+
+data class ConceptCorrectionItem(
+    val id: String,
+    val commonMistake: String,
+    val correctConcept: String,
+    val evidence: String,
+    val categoryAr: String
+)
+
+data class DailyFactItem(
+    val id: String,
+    val title: String,
+    val explanation: String,
+    val reward: String,
+    val evidence: String
+)
+
+data class HadithEntry(
+    val id: String,
+    val categoryId: String,
+    val text: String,
+    val narrator: String,
+    val grade: String,
+    val rewardOrLesson: String,
+    val briefExplanation: String
+)
+
+data class HadithCategory(
+    val id: String,
+    val titleAr: String,
+    val subtitleAr: String
+)
+
+data class VisualTafsirScene(
+    val sceneIndex: Int,
+    val ayahRange: String,
+    val ayahArabicText: String,
+    val sceneTitle: String,
+    val backdropMood: String,
+    val prophetLightSymbolism: String,
+    val elementLabels: List<String>,
+    val characterDialogues: List<DialogueBubble>,
+    val tafsirSummary: String
+)
+
+data class DialogueBubble(
+    val speakerLabel: String,
+    val line: String,
+    val isPropheticLight: Boolean = false
+)
+
+data class DuaRecommendationResult(
+    val situationSummary: String,
+    val duas: List<RecommendedDua>,
+    val askTimingPrompt: String
+)
+
+data class RecommendedDua(
+    val title: String,
+    val arabicText: String,
+    val source: String,
+    val virtue: String
+)
+
+data class DuaTimingGuidance(
+    val bestTimes: List<String>,
+    val etiquette: String,
+    val encouragement: String
+)
+
+data class SheikhChatMessage(
+    val id: String,
+    val isUser: Boolean,
+    val text: String,
+    val isOutOfScopeWarning: Boolean = false
+)
+
+enum class AppSection(
+    val route: String,
+    val titleAr: String,
+    val shortDescAr: String
+) {
+    QURAN("quran", "القرآن الكريم", "تلاوة المصحف الشريف بأعذب الأصوات وتقليب الصفحات وتمييز الآيات"),
+    VISUAL_TAFSIR("visual_tafsir", "التفسير المرئي", "مشاهد قصصية متتابعة تحاكي الآيات أثناء تلاوتها بأدب شرعي"),
+    CONCEPT_CORRECTION("concept_correction", "تصحيح المفاهيم", "مراجعة العادات اليومية وتصويب الأخطاء الشائعة بالدليل الصحيح"),
+    DAILY_INFO("daily_info", "المعلومة اليومية", "ثلاث معلومات إيمانية متجددة كل ليلة بأجرها ودليلها"),
+    SHEIKH("sheikh", "قسم الشيخ", "اسأل في أمور الدين واحصل على شرح علمي موثق وميسّر"),
+    HADITH("hadith", "قسم الأحاديث", "أبواب حديثية جاهزة وأحاديث مسموعة وشرحها والأجور العظيمة"),
+    DUA("dua", "قسم الدعاء", "اعرض حاجتك لترشيح الدعاء المناسب ومعرفة أوقات إجابته"),
+    DAILY_GROWTH("daily_growth", "ازدياد المعلومية", "رتّب يومك ومهامك حول مواقيت الصلاة بحوار ذكي"),
+    PRAYERS("prayers", "قسم الصلوات", "مواقيت دقيقة، نداء للصلاة، فوائد الصلاة بالصوت، والأذكار"),
+    SAVED("saved", "خانة الحفظ", "مكتبتك الخاصة للآيات والأدعية والأحاديث والمعلومات المحفوظة")
+}

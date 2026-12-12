@@ -1,0 +1,672 @@
+package com.example.data
+
+import android.util.Log
+import com.example.model.ConceptCorrectionItem
+import com.example.model.DailyFactItem
+import com.example.model.DialogueBubble
+import com.example.model.DuaRecommendationResult
+import com.example.model.DuaTimingGuidance
+import com.example.model.PrayerTimeEntry
+import com.example.model.RecommendedDua
+import com.example.model.UserGender
+import com.example.model.VisualTafsirScene
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+
+private const val TAG = "AiIslamicRepo"
+private const val PRIMARY_MODEL = "gemini-4-hydrogen"
+private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_PHRASES = listOf(
+    "unavailable", "overloaded", "high demand", "resource exhausted",
+    "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
+)
+
+class AiIslamicRepository {
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is ServerException) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("app check" in msg || NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
+            return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) ||
+                TRANSIENT_PHRASES.any { it in msg }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out; failing over to $FALLBACK_MODEL", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) throw e
+            Log.w(TAG, "Primary model hit transient error; failing over to $FALLBACK_MODEL", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+    }
+
+    // 1. Sheikh Assistant (Streaming)
+    private fun sheikhInstruction(userName: String, gender: UserGender): Content {
+        val addressStyle = if (gender == UserGender.MALE) {
+            "خاطب السائل ($userName) بصيغة المذكر الوقورة (أخي الكريم، بارك الله فيك)."
+        } else {
+            "خاطب السائلة ($userName) بصيغة المؤنث الوقورة (أختي الكريمة، بارك الله فيكِ)."
+        }
+        return content {
+            text(
+                """
+                أنت الشيخ العالم المسلم في تطبيق "الدين الإسلامي".
+                مهمتك: الإجابة عن الأسئلة المتعلقة بالدين الإسلامي فقط (القرآن الكريم، التفسير، الحديث الشريف، الفقه، العقيدة، السيرة النبوية، الأخلاق الإسلامية، الأذكار، العبادات، المعاملات الشرعية).
+                قواعد إلزامية:
+                1. إذا كان سؤال المستخدم خارجاً عن نطاق الدين الإسلامي تماماً (مثل البرمجة، الرياضة، الأسعار، الطبخ، السياسة الدنيوية المحضة، الترفيه، إلخ)، فلا تجب عليه مطلقاً، وأجب بهذه الجملة الحرفية فقط دون زيادة أو نقصان:
+                "هذا السؤال غير مرتبط بالدين الإسلامي. يرجى سؤال سؤال آخر."
+                2. في الأسئلة الدينية: أجب بأسلوب علمي موثوق رصين ميسّر، مع الاستشهاد بالآيات القرآنية أو الأحاديث الصحيحة، وبيان آراء أهل العلم المعتبرين عند وجود خلاف فقهي معتبر.
+                3. $addressStyle
+                4. التزم بالأدب الشرعي والوقار التام.
+                """.trimIndent()
+            )
+        }
+    }
+
+    fun askSheikhStream(
+        question: String,
+        history: List<Pair<Boolean, String>>,
+        userName: String,
+        gender: UserGender
+    ): Flow<String> = flow {
+        val instruction = sheikhInstruction(userName, gender)
+        val primary = Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            },
+            systemInstruction = instruction
+        )
+        val fallback = Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            },
+            systemInstruction = instruction
+        )
+
+        val chatHistory = history.takeLast(8).map { (isUser, msg) ->
+            content(if (isUser) "user" else "model") { text(msg) }
+        }
+
+        val sb = StringBuilder()
+        runWithFallback(primary, fallback) { model ->
+            sb.clear()
+            val chat = model.startChat(history = chatHistory)
+            chat.sendMessageStream(question).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    sb.append(delta)
+                    emit(sb.toString())
+                }
+            }
+        }
+        if (sb.isBlank()) {
+            throw IllegalStateException("لم يصدر رد من المساعد.")
+        }
+    }
+
+    // 2. Visual Tafsir Scene Generator (Respectful Islamic Etiquette)
+    private val visualTafsirSchema = Schema.obj(
+        properties = mapOf(
+            "scenes" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "ayahRange" to Schema.string(description = "رقم الآية أو نطاق الآيات"),
+                        "ayahArabicText" to Schema.string(description = "نص الآية الكريمة"),
+                        "sceneTitle" to Schema.string(description = "عنوان المشهد"),
+                        "backdropMood" to Schema.enumeration(
+                            values = listOf("DAWN_SKY", "MOUNTAINS", "SEA", "VALLEY"),
+                            description = "أجواء الخلفية الطبيعية المناسبة للمشهد"
+                        ),
+                        "prophetLightSymbolism" to Schema.string(description = "وصف الرمزية النورانية المحترمة إذا ورد ذكر نبي (مثل: هالة نورانية وقورة تمثل مقام النبوة دون أي تجسيد أو رسم لوجه)"),
+                        "elementLabels" to Schema.array(
+                            items = Schema.string(),
+                            description = "تسميات وتعريفات توضيحية قصيرة تظهر فوق عناصر المشهد"
+                        ),
+                        "dialogues" to Schema.array(
+                            items = Schema.obj(
+                                properties = mapOf(
+                                    "speakerLabel" to Schema.string(description = "اسم أو وصف الشخصية (مثل: نور نبي الله يوسف عليه السلام، نبي الله يعقوب، الحوار القرآني)"),
+                                    "line" to Schema.string(description = "الكلام أو المعنى المعبّر فوق الشخصية بلغة عربية فصيحة"),
+                                    "isPropheticLight" to Schema.boolean(description = "true إذا كان المتحدث نبياً يُرمز له بالنور المحترم")
+                                )
+                            )
+                        ),
+                        "tafsirSummary" to Schema.string(description = "شرح التفسير الموثق للمشهد وما يستفاد منه")
+                    )
+                ),
+                description = "قائمة من ٢ إلى ٣ مشاهد متتابعة تجسّد الآية أو القصة بأدب شرعي"
+            )
+        )
+    )
+
+    private fun visualTafsirConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = visualTafsirSchema
+        maxOutputTokens = 8192
+        thinkingConfig = thinkingConfig { thinkingLevel = level }
+    }
+
+    private val primaryVisualTafsirModel by lazy {
+        Firebase.ai.generativeModel(PRIMARY_MODEL, generationConfig = visualTafsirConfig(ThinkingLevel.LOW))
+    }
+
+    private val fallbackVisualTafsirModel by lazy {
+        Firebase.ai.generativeModel(FALLBACK_MODEL, generationConfig = visualTafsirConfig(ThinkingLevel.MINIMAL))
+    }
+
+    suspend fun generateVisualTafsirScenes(
+        surahName: String,
+        surahNumber: Int,
+        ayahNumber: Int,
+        ayahText: String
+    ): List<VisualTafsirScene> {
+        val prompt = """
+            أنشئ تفسيراً مرئياً متسلسلاً (٢ إلى ٣ مشاهد متتابعة) لسورة $surahName (رقم $surahNumber) الآية $ayahNumber:
+            "$ayahText"
+            ضوابط شرعية صارمة:
+            1. التفسير مستند إلى أمهات كتب التفسير الموثوقة (ابن كثير، السعدي، الطبري).
+            2. عند ورود ذكر الأنبياء (مثل سيدنا يوسف أو يعقوب أو موسى أو عيسى أو محمد عليهم السلام)، التزم بالأدب الشرعي التام: يُرمز للنبي بنور وقور أو هالة ضوئية مهيبة فقط دون تجسيد بشرى أو رسم وجه مطلقاً، واجعل isPropheticLight = true.
+            3. ضع كلمات حوارية أو معبّرة فوق كل عنصر/شخصية وتعريفات توضيحية قصيرة (elementLabels) تساعد المشاهد على فهم سياق الآية.
+        """.trimIndent()
+
+        val jsonStr = runWithFallback(primaryVisualTafsirModel, fallbackVisualTafsirModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString()
+        }
+
+        val root = JSONObject(jsonStr)
+        val scenesArr = root.getJSONArray("scenes")
+        return (0 until scenesArr.length()).map { i ->
+            val obj = scenesArr.getJSONObject(i)
+            val labelsArr = obj.optJSONArray("elementLabels")
+            val labels = if (labelsArr != null) {
+                (0 until labelsArr.length()).map { labelsArr.getString(it) }
+            } else emptyList()
+
+            val dlgArr = obj.optJSONArray("dialogues")
+            val dialogues = if (dlgArr != null) {
+                (0 until dlgArr.length()).map { d ->
+                    val dObj = dlgArr.getJSONObject(d)
+                    DialogueBubble(
+                        speakerLabel = dObj.optString("speakerLabel", ""),
+                        line = dObj.optString("line", ""),
+                        isPropheticLight = dObj.optBoolean("isPropheticLight", false)
+                    )
+                }
+            } else emptyList()
+
+            VisualTafsirScene(
+                sceneIndex = i + 1,
+                ayahRange = obj.optString("ayahRange", "الآية $ayahNumber"),
+                ayahArabicText = obj.optString("ayahArabicText", ayahText),
+                sceneTitle = obj.optString("sceneTitle", "مشهد التفسير ${i + 1}"),
+                backdropMood = obj.optString("backdropMood", "MOUNTAINS"),
+                prophetLightSymbolism = obj.optString("prophetLightSymbolism", ""),
+                elementLabels = labels,
+                characterDialogues = dialogues,
+                tafsirSummary = obj.optString("tafsirSummary", "")
+            )
+        }
+    }
+
+    // 3. Concept Correction Checker
+    private val correctionSchema = Schema.obj(
+        properties = mapOf(
+            "commonMistake" to Schema.string(description = "صياغة العادة أو المفهوم كما يقع فيه الناس"),
+            "correctConcept" to Schema.string(description = "التصحيح الشرعي والعلمي الدقيق"),
+            "evidence" to Schema.string(description = "الدليل من القرآن الكريم أو السنة الصحيحة وأقوال العلماء"),
+            "categoryAr" to Schema.string(description = "التصنيف مثل العبادات أو المعاملات أو الأخلاق")
+        )
+    )
+
+    private fun correctionConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = correctionSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig { thinkingLevel = level }
+    }
+
+    private val primaryCorrectionModel by lazy {
+        Firebase.ai.generativeModel(PRIMARY_MODEL, generationConfig = correctionConfig(ThinkingLevel.LOW))
+    }
+    private val fallbackCorrectionModel by lazy {
+        Firebase.ai.generativeModel(FALLBACK_MODEL, generationConfig = correctionConfig(ThinkingLevel.MINIMAL))
+    }
+
+    suspend fun verifyDailyConcept(userHabitOrQuestion: String): ConceptCorrectionItem {
+        val prompt = """
+            يستفسر المسلم عن هذه العادة أو الفعل اليومي وهل فيه خطأ شائع أو مفهوم يحتاج تصحيحاً:
+            "$userHabitOrQuestion"
+            وضح الحكم الصحيح والصواب الموثق بدليله من القرآن أو السنة الصحيحة بأسلوب واضح ميسّر.
+        """.trimIndent()
+
+        val jsonStr = runWithFallback(primaryCorrectionModel, fallbackCorrectionModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+            sb.toString()
+        }
+        val obj = JSONObject(jsonStr)
+        return ConceptCorrectionItem(
+            id = "ai_${System.currentTimeMillis()}",
+            commonMistake = obj.optString("commonMistake", userHabitOrQuestion),
+            correctConcept = obj.optString("correctConcept", ""),
+            evidence = obj.optString("evidence", ""),
+            categoryAr = obj.optString("categoryAr", "تصحيح عملي")
+        )
+    }
+
+    // 4. Daily 3 Facts Generator
+    private val dailyFactsSchema = Schema.obj(
+        properties = mapOf(
+            "facts" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "title" to Schema.string(),
+                        "explanation" to Schema.string(),
+                        "reward" to Schema.string(description = "الأجر المترتب على هذه المعلومة أو العمل"),
+                        "evidence" to Schema.string(description = "الدليل الموثق من القرآن أو السنة الصحيحة")
+                    )
+                )
+            )
+        )
+    )
+
+    private fun dailyFactsConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = dailyFactsSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig { thinkingLevel = level }
+    }
+
+    private val primaryDailyFactsModel by lazy {
+        Firebase.ai.generativeModel(PRIMARY_MODEL, generationConfig = dailyFactsConfig(ThinkingLevel.LOW))
+    }
+    private val fallbackDailyFactsModel by lazy {
+        Firebase.ai.generativeModel(FALLBACK_MODEL, generationConfig = dailyFactsConfig(ThinkingLevel.MINIMAL))
+    }
+
+    suspend fun generateThreeDailyFacts(dateLabel: String): List<DailyFactItem> {
+        val prompt = """
+            قدّم ٣ معلومات إسلامية يومية موثقة ومؤثرة لتاريخ $dateLabel، مناسبة لتجديد الإيمان وتصحيح المسار اليومي.
+            لكل معلومة اذكر: العنوان، الشرح الواضح، الأجر الثابت، والدليل الصحيح من الكتاب أو السنة.
+        """.trimIndent()
+
+        val jsonStr = runWithFallback(primaryDailyFactsModel, fallbackDailyFactsModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+            sb.toString()
+        }
+        val arr = JSONObject(jsonStr).getJSONArray("facts")
+        return (0 until arr.length()).take(3).map { i ->
+            val o = arr.getJSONObject(i)
+            DailyFactItem(
+                id = "ai_df_${dateLabel}_$i",
+                title = o.optString("title", ""),
+                explanation = o.optString("explanation", ""),
+                reward = o.optString("reward", ""),
+                evidence = o.optString("evidence", "")
+            )
+        }
+    }
+
+    // 5. Hadith Query & Explanation (Streaming text)
+    fun queryOrExplainHadithStream(queryPrompt: String): Flow<String> = flow {
+        val sys = content {
+            text(
+                """
+                أنت باحث متخصص في الحديث النبوي الشريف وعلومه.
+                تلتزم بذكر الأحاديث الصحيحة والحسنة فقط وتجنّب الأحاديث الموضوعة أو الضعيفة جداً، وتذكر الراوي والمخرج (مثل البخاري، مسلم، أصحاب السنن) ودرجة الحديث وشرحه الميسّر والأجر المستفاد منه.
+                """.trimIndent()
+            )
+        }
+        val primary = Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            },
+            systemInstruction = sys
+        )
+        val fallback = Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            },
+            systemInstruction = sys
+        )
+
+        val sb = StringBuilder()
+        runWithFallback(primary, fallback) { model ->
+            sb.clear()
+            model.generateContentStream(queryPrompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    sb.append(delta)
+                    emit(sb.toString())
+                }
+            }
+        }
+    }
+
+    // 6. Dua Recommendation + Timing Guidance
+    private val duaSchema = Schema.obj(
+        properties = mapOf(
+            "situationSummary" to Schema.string(description = "كلمة طيبة مواسية موجزة لحالة الداعي"),
+            "duas" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "title" to Schema.string(),
+                        "arabicText" to Schema.string(description = "نص الدعاء المأثور أو الجامع المشكول"),
+                        "source" to Schema.string(description = "المصدر من القرآن أو السنة الصحيحة"),
+                        "virtue" to Schema.string(description = "أثر الدعاء وفضله")
+                    )
+                )
+            ),
+            "askTimingPrompt" to Schema.string(description = "سؤال لطيف للمستخدم إن كان يرغب في معرفة الأوقات المستحبة لإجابة هذا الدعاء")
+        )
+    )
+
+    private val duaTimingSchema = Schema.obj(
+        properties = mapOf(
+            "bestTimes" to Schema.array(items = Schema.string(), description = "أفضل الأوقات والأحوال المستحبة لهذا الدعاء"),
+            "etiquette" to Schema.string(description = "آداب الدعاء وأسباب الإجابة"),
+            "encouragement" to Schema.string(description = "توجيه إيماني يبعث الأمل واليقين")
+        )
+    )
+
+    private val primaryDuaModel by lazy {
+        Firebase.ai.generativeModel(
+            PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = duaSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+        )
+    }
+    private val fallbackDuaModel by lazy {
+        Firebase.ai.generativeModel(
+            FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = duaSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            }
+        )
+    }
+
+    private val primaryDuaTimingModel by lazy {
+        Firebase.ai.generativeModel(
+            PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = duaTimingSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+        )
+    }
+    private val fallbackDuaTimingModel by lazy {
+        Firebase.ai.generativeModel(
+            FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = duaTimingSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            }
+        )
+    }
+
+    suspend fun recommendDuas(problemOrNeed: String, userName: String, gender: UserGender): DuaRecommendationResult {
+        val tone = if (gender == UserGender.MALE) "بصيغة المذكر للأخ $userName" else "بصيغة المؤنث للأخت $userName"
+        val prompt = """
+            يعرض المستخدم حاجته أو مشكلته التالية:
+            "$problemOrNeed"
+            خاطب المستخدم $tone.
+            رشّح ٢ إلى ٣ أدعية مأثورة من القرآن والسنة الصحيحة تناسب هذه الحاجة تماماً، ثم اختم بسؤال واضح في askTimingPrompt مثل: "هل ترغب في معرفة الأوقات المستحبة لإجابة هذا الدعاء الخاص؟"
+        """.trimIndent()
+
+        val jsonStr = runWithFallback(primaryDuaModel, fallbackDuaModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+            sb.toString()
+        }
+        val root = JSONObject(jsonStr)
+        val arr = root.getJSONArray("duas")
+        val list = (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            RecommendedDua(
+                title = o.optString("title", "دعاء مأثور"),
+                arabicText = o.optString("arabicText", ""),
+                source = o.optString("source", ""),
+                virtue = o.optString("virtue", "")
+            )
+        }
+        return DuaRecommendationResult(
+            situationSummary = root.optString("situationSummary", ""),
+            duas = list,
+            askTimingPrompt = root.optString("askTimingPrompt", "هل ترغب في معرفة الوقت المستحب لهذا الدعاء؟")
+        )
+    }
+
+    suspend fun getDuaPreferredTimings(problemOrNeed: String, duaTitles: List<String>): DuaTimingGuidance {
+        val prompt = """
+            بخصوص هذه الحاجة: "$problemOrNeed"
+            وهذه الأدعية المرشحة: ${duaTitles.joinToString("، ")}
+            اذكر بدقة الأوقات والأحوال المستحبة لإجابة هذا الدعاء (مثل الثلث الأخير من الليل، بين الأذان والإقامة، في السجود، ساعة الاستجابة يوم الجمعة، إلخ) مع بيان سبب تناسبها وآداب الدعاء.
+        """.trimIndent()
+
+        val jsonStr = runWithFallback(primaryDuaTimingModel, fallbackDuaTimingModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+            sb.toString()
+        }
+        val root = JSONObject(jsonStr)
+        val arr = root.optJSONArray("bestTimes")
+        val times = if (arr != null) (0 until arr.length()).map { arr.getString(it) } else emptyList()
+        return DuaTimingGuidance(
+            bestTimes = times,
+            etiquette = root.optString("etiquette", ""),
+            encouragement = root.optString("encouragement", "")
+        )
+    }
+
+    // 7. Daily Growth ("ازدياد المعلومية"): Questions -> Full Prayer-Aligned Schedule
+    private val questionsSchema = Schema.obj(
+        properties = mapOf(
+            "questions" to Schema.array(items = Schema.string(), description = "٣ إلى ٤ أسئلة ذكية مختصرة لفهم أولويات يوم المستخدم وطاقته")
+        )
+    )
+
+    private val scheduleSchema = Schema.obj(
+        properties = mapOf(
+            "summary" to Schema.string(description = "ملخص تشجيعي متوازن لليوم"),
+            "slots" to Schema.array(
+                items = Schema.string(),
+                description = "قائمة مرتبة زمنياً من بداية اليوم حتى النوم، كل عنصر بصيغة: الوقت | المحور أو الصلاة | المهمة أو العبادة"
+            )
+        )
+    )
+
+    private val primaryQuestionsModel by lazy {
+        Firebase.ai.generativeModel(
+            PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = questionsSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+        )
+    }
+    private val fallbackQuestionsModel by lazy {
+        Firebase.ai.generativeModel(
+            FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = questionsSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            }
+        )
+    }
+
+    private val primaryScheduleModel by lazy {
+        Firebase.ai.generativeModel(
+            PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = scheduleSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+        )
+    }
+    private val fallbackScheduleModel by lazy {
+        Firebase.ai.generativeModel(
+            FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = scheduleSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            }
+        )
+    }
+
+    suspend fun generateClarifyingDayQuestions(
+        userGoals: String,
+        userName: String,
+        gender: UserGender
+    ): List<String> {
+        val tone = if (gender == UserGender.MALE) "المستخدم الأخ $userName" else "المستخدمة الأخت $userName"
+        val prompt = """
+            أخبرك $tone بما لديه وما يريد إنجازه اليوم:
+            "$userGoals"
+            اطرح ٣ أسئلة ذكية ومحددة (مثل وقت استيقاظه، المهام ذات الأولوية، هل لديه التزامات ثابتة أو وقت للقرآن والرياضة) لتتمكن من بناء جدول يومي عملي متكامل حول مواقيت الصلاة.
+        """.trimIndent()
+
+        val jsonStr = runWithFallback(primaryQuestionsModel, fallbackQuestionsModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+            sb.toString()
+        }
+        val arr = JSONObject(jsonStr).getJSONArray("questions")
+        return (0 until arr.length()).map { arr.getString(it) }
+    }
+
+    suspend fun buildPrayerAlignedSchedule(
+        userGoals: String,
+        questionsAndAnswers: String,
+        prayers: List<PrayerTimeEntry>,
+        city: String,
+        userName: String,
+        gender: UserGender
+    ): Pair<String, List<String>> {
+        val prayerSummary = prayers.joinToString("\n") { "${it.nameAr}: ${it.timeFormatted}" }
+        val tone = if (gender == UserGender.MALE) "بصيغة المذكر للأخ $userName" else "بصيغة المؤنث للأخت $userName"
+        val prompt = """
+            رتب جدول اليوم الكامل بدقة واحترافية $tone في مدينة $city.
+            مواقيت اليوم:
+            $prayerSummary
+
+            ما يريد إنجازه:
+            $userGoals
+
+            إجاباته التفصيلية:
+            $questionsAndAnswers
+
+            أخرج الجدول متكاملاً (slots) يربط كل فترة بالصلاة القريبة منها، ويشمل الورد القرآني والأذكار والمهام العملية والراحة، بصيغة واضحة: "الوقت | الصلاة/المحور | النشاط".
+        """.trimIndent()
+
+        val jsonStr = runWithFallback(primaryScheduleModel, fallbackScheduleModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+            sb.toString()
+        }
+        val root = JSONObject(jsonStr)
+        val summary = root.optString("summary", "جدول يومك المبارك")
+        val arr = root.getJSONArray("slots")
+        val slots = (0 until arr.length()).map { arr.getString(it) }
+        return summary to slots
+    }
+
+    // 8. Spoken Prayer Benefit ("فائدة الصلاة بالتحدث")
+    suspend fun generatePrayerBenefitNarration(
+        userName: String,
+        gender: UserGender,
+        selectedPrayerName: String
+    ): String {
+        val call = if (gender == UserGender.MALE) "أخي الفاضل $userName" else "أختي الفاضلة $userName"
+        val prompt = """
+            اكتب نصاً صوتياً مؤثراً وطبيعياً ودافئاً (معدّاً للقراءة الصوتية المباشرة دون رموز أو نجوم أو تنسيق ماركداون) يخاطب $call حول:
+            فوائد الصلاة في الإسلام، وفضل صلاة $selectedPrayerName خاصة، وحكمة وفضل كل ركعة من ركعاتها (القيام، قراءة الفاتحة، الركوع، السجود، والتشهد)، وكيف تمنح الصلاة السكينة والانضباط والبركة في اليوم.
+            اجعل الأسلوب إنسانياً سلساً وقوراً ومريحاً للأذن في حدود ١٨٠ إلى ٢٥٠ كلمة.
+        """.trimIndent()
+
+        val primary = Firebase.ai.generativeModel(
+            PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+        )
+        val fallback = Firebase.ai.generativeModel(
+            FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            }
+        )
+
+        val sb = StringBuilder()
+        runWithFallback(primary, fallback) { model ->
+            sb.clear()
+            model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+        }
+        return sb.toString().ifBlank {
+            "يا $call، الصلاة هي الصلة الوثيقة بين العبد وربه، وفي كل ركعة منها شفاء للروح وطمأنينة للقلب."
+        }
+    }
+}

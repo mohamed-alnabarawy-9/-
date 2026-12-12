@@ -1,0 +1,113 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile, gender voice preference, selected geographic location, notification consents, and Quran reading settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "User's chosen display name" },
+        "gender": { "type": "string", "enum": ["MALE", "FEMALE"], "description": "User gender for natural masculine/feminine TTS voice" },
+        "locationCity": { "type": "string", "description": "Selected city name" },
+        "locationCountry": { "type": "string", "description": "Selected country name" },
+        "latitude": { "type": "number", "description": "City latitude" },
+        "longitude": { "type": "number", "description": "City longitude" },
+        "notifyPrayer": { "type": "boolean", "description": "Consent for prayer time alerts" },
+        "notifyDailyInfo": { "type": "boolean", "description": "Consent for daily 3-info refresh at midnight" },
+        "notifyDhikr": { "type": "boolean", "description": "Consent for dhikr & reflection reminders" },
+        "ambientSoundEnabled": { "type": "boolean", "description": "Whether calming nature ambient audio plays on entry" },
+        "preferredReciterId": { "type": "string", "description": "Preferred Quran reciter identifier" },
+        "preferredAdhanVoiceId": { "type": "string", "description": "Preferred Adhan/Takbir voice identifier" },
+        "quranFontStyle": { "type": "string", "enum": ["AMIRI", "NOTO_NASKH", "TAJAWAL"], "description": "Quran display font style" },
+        "quranFontSizeSp": { "type": "integer", "description": "Quran font size in sp" },
+        "onboardingCompleted": { "type": "boolean", "description": "Whether initial onboarding & consents are completed" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "gender",
+        "locationCity",
+        "locationCountry",
+        "latitude",
+        "longitude",
+        "notifyPrayer",
+        "notifyDailyInfo",
+        "notifyDhikr",
+        "ambientSoundEnabled",
+        "preferredReciterId",
+        "preferredAdhanVoiceId",
+        "quranFontStyle",
+        "quranFontSizeSp",
+        "onboardingCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedItem": {
+      "title": "SavedItem",
+      "description": "User-saved Quran verses, Duas, Hadiths, Daily Info, Concept Corrections, and Sheikh guidance.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "category": { "type": "string", "enum": ["QURAN", "DUA", "HADITH", "DAILY_INFO", "CORRECTION", "SHEIKH", "SCHEDULE"] },
+        "title": { "type": "string", "description": "Item title" },
+        "content": { "type": "string", "description": "Saved text content" },
+        "reference": { "type": "string", "description": "Optional source or evidence reference" },
+        "highlightColor": { "type": "string", "enum": ["NONE", "BLUE", "GOLD", "GREEN"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "title", "content", "createdAt", "updatedAt"]
+    },
+    "QuranBookmark": {
+      "title": "QuranBookmark",
+      "description": "Highlighted Quran ayah bookmark supporting blue underline/highlight and subsequent re-coloring.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "surahNumber": { "type": "integer" },
+        "ayahNumber": { "type": "integer" },
+        "surahName": { "type": "string" },
+        "ayahText": { "type": "string" },
+        "highlightColor": { "type": "string", "enum": ["BLUE", "GOLD", "GREEN", "RUBY"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "surahNumber", "ayahNumber", "surahName", "ayahText", "highlightColor", "createdAt", "updatedAt"]
+    },
+    "DailySchedule": {
+      "title": "DailySchedule",
+      "description": "AI-arranged daily schedule aligned with local prayer times.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "summary": { "type": "string" },
+        "tasks": { "type": "array", "description": "List of formatted schedule slot strings" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "dateKey", "summary", "tasks", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user profile and settings document"
+    },
+    "/users/{userId}/savedItems/{itemId}": {
+      "schema": { "$ref": "#/entities/SavedItem" },
+      "description": "User's saved knowledge, verses, duas, and daily info"
+    },
+    "/users/{userId}/quranBookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/QuranBookmark" },
+      "description": "Highlighted Quran verses per user"
+    },
+    "/users/{userId}/dailySchedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/DailySchedule" },
+      "description": "Daily schedules aligned with prayer times"
+    }
+  }
+}
