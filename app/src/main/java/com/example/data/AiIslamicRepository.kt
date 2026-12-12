@@ -7,10 +7,12 @@ import com.example.model.DialogueBubble
 import com.example.model.DuaRecommendationResult
 import com.example.model.DuaTimingGuidance
 import com.example.model.PrayerTimeEntry
+import com.example.model.QuranAyah
 import com.example.model.RecitationMistake
 import com.example.model.RecitationTestResult
 import com.example.model.RecommendedDua
 import com.example.model.UserGender
+import com.example.model.VisualTafsirMode
 import com.example.model.VisualTafsirScene
 import com.example.model.VoiceJudgingMode
 import com.example.model.VoiceQualityMistake
@@ -147,29 +149,44 @@ class AiIslamicRepository {
         }
     }
 
-    // 2. Visual Tafsir Scene Generator (Respectful Islamic Etiquette)
+    // 2. Visual Tafsir Video Storyboard & Scene Generator (Respectful Islamic Etiquette)
     private val visualTafsirSchema = Schema.obj(
         properties = mapOf(
             "scenes" to Schema.array(
                 items = Schema.obj(
                     properties = mapOf(
-                        "ayahRange" to Schema.string(description = "رقم الآية أو نطاق الآيات"),
-                        "ayahArabicText" to Schema.string(description = "نص الآية الكريمة"),
-                        "sceneTitle" to Schema.string(description = "عنوان المشهد"),
+                        "ayahRange" to Schema.string(description = "رقم الآية أو نطاق الآيات المغطى في هذا المشهد"),
+                        "ayahArabicText" to Schema.string(description = "نص الآية أو الآيات الكريمة بالرسم الواضح"),
+                        "sceneTitle" to Schema.string(description = "عنوان المشهد السينمائي"),
                         "backdropMood" to Schema.enumeration(
-                            values = listOf("DAWN_SKY", "MOUNTAINS", "SEA", "VALLEY"),
-                            description = "أجواء الخلفية الطبيعية المناسبة للمشهد"
+                            values = listOf("COSMOS", "DAWN_SKY", "MOUNTAINS", "SEA", "VALLEY", "NIGHT_SANCTUARY", "MIHRAB"),
+                            description = "أجواء الخلفية الطبيعية أو المعمارية الأنسب لهذا المشهد"
                         ),
+                        "visualMotif" to Schema.enumeration(
+                            values = listOf(
+                                "REVELATION_DAWN",
+                                "PROPHETIC_LIGHT",
+                                "FLOWING_PARADISE",
+                                "MOUNTAIN_AWE",
+                                "NIGHT_SANCTUARY",
+                                "SEA_HORIZON",
+                                "MOSQUE_MIHRAB",
+                                "CREATION_COSMOS"
+                            ),
+                            description = "التأثير البصري والحركي المرافق في المشهد المتحرك"
+                        ),
+                        "durationSeconds" to Schema.integer(description = "مدة هذا المشهد بالثواني بين 10 و 18 ثانية"),
+                        "narrationScript" to Schema.string(description = "نص صوتي متدفق يقرؤه الشارح المفسر بالتزامن مع المشهد (٤٥ إلى ٧٥ كلمة عربية فصيحة بدون رموز أو نجوم)"),
                         "prophetLightSymbolism" to Schema.string(description = "وصف الرمزية النورانية المحترمة إذا ورد ذكر نبي (مثل: هالة نورانية وقورة تمثل مقام النبوة دون أي تجسيد أو رسم لوجه)"),
                         "elementLabels" to Schema.array(
                             items = Schema.string(),
-                            description = "تسميات وتعريفات توضيحية قصيرة تظهر فوق عناصر المشهد"
+                            description = "تسميات وتعريفات توضيحية قصيرة تظهر فوق عناصر المشهد أثناء تشغيل الفيديو"
                         ),
                         "dialogues" to Schema.array(
                             items = Schema.obj(
                                 properties = mapOf(
-                                    "speakerLabel" to Schema.string(description = "اسم أو وصف الشخصية (مثل: نور نبي الله يوسف عليه السلام، نبي الله يعقوب، الحوار القرآني)"),
-                                    "line" to Schema.string(description = "الكلام أو المعنى المعبّر فوق الشخصية بلغة عربية فصيحة"),
+                                    "speakerLabel" to Schema.string(description = "اسم أو وصف الشخصية أو الرمز (مثل: نور نبي الله يوسف عليه السلام، نبي الله يعقوب، نداء القرآن)"),
+                                    "line" to Schema.string(description = "الكلام أو المعنى المعبّر فوق العنصر بلغة عربية فصيحة"),
                                     "isPropheticLight" to Schema.boolean(description = "true إذا كان المتحدث نبياً يُرمز له بالنور المحترم")
                                 )
                             )
@@ -177,7 +194,7 @@ class AiIslamicRepository {
                         "tafsirSummary" to Schema.string(description = "شرح التفسير الموثق للمشهد وما يستفاد منه")
                     )
                 ),
-                description = "قائمة من ٢ إلى ٣ مشاهد متتابعة تجسّد الآية أو القصة بأدب شرعي"
+                description = "سلسلة مشاهد مترابطة تكوّن فيديو تفسير مرئي كامل"
             )
         )
     )
@@ -198,18 +215,59 @@ class AiIslamicRepository {
     }
 
     suspend fun generateVisualTafsirScenes(
+        mode: VisualTafsirMode,
         surahName: String,
         surahNumber: Int,
-        ayahNumber: Int,
-        ayahText: String
+        ayahNumber: Int?,
+        ayahsList: List<QuranAyah>
     ): List<VisualTafsirScene> {
+        val passageForPrompt = if (mode == VisualTafsirMode.FULL_SURAH) {
+            if (ayahsList.size <= 32) {
+                ayahsList.joinToString("\n") { "(${it.ayahNumber}) ${it.text}" }
+            } else {
+                val step = (ayahsList.size / 18.0).coerceAtLeast(1.0)
+                val indices = (0 until 18).map { (it * step).toInt().coerceIn(0, ayahsList.lastIndex) }.distinct()
+                val sampled = (indices + ayahsList.lastIndex).distinct().sorted()
+                sampled.joinToString("\n") { idx ->
+                    val a = ayahsList[idx]
+                    "(${a.ayahNumber}) ${a.text}"
+                } + "\n[مجموع آيات السورة: ${ayahsList.size} آية]"
+            }
+        } else {
+            val targetIdx = ((ayahNumber ?: 1) - 1).coerceIn(0, (ayahsList.size - 1).coerceAtLeast(0))
+            val targetAyah = ayahsList.getOrNull(targetIdx)
+            val prevAyah = ayahsList.getOrNull(targetIdx - 1)
+            val nextAyah = ayahsList.getOrNull(targetIdx + 1)
+            buildString {
+                if (prevAyah != null) appendLine("السياق السابق (${prevAyah.ayahNumber}): ${prevAyah.text}")
+                if (targetAyah != null) appendLine("الآية المطلوبة (${targetAyah.ayahNumber}): ${targetAyah.text}")
+                else appendLine("الآية المطلوبة: الآية ${ayahNumber ?: 1} من سورة $surahName")
+                if (nextAyah != null) appendLine("السياق اللاحق (${nextAyah.ayahNumber}): ${nextAyah.text}")
+            }
+        }
+
+        val scopeInstruction = if (mode == VisualTafsirMode.FULL_SURAH) {
+            """
+            المطلوب: إنتاج سيناريو فيديو تفسير مرئي كامل ومستمر لسورة $surahName (رقم $surahNumber) من أولها إلى آخرها في ٤ إلى ٦ مشاهد مترابطة، بحيث يغطي كل مشهد محوراً متسلسلاً من السورة الكريمة.
+            آيات السورة:
+            $passageForPrompt
+            """.trimIndent()
+        } else {
+            """
+            المطلوب: إنتاج سيناريو فيديو تفسير مرئي تفصيلي ومستمر للآية رقم ${ayahNumber ?: 1} من سورة $surahName (رقم $surahNumber) في ٣ إلى ٤ مشاهد مترابطة (سبب النزول والسياق، التصوير القرآني في المشهد، الدروس العملية والختام).
+            النص القرآني:
+            $passageForPrompt
+            """.trimIndent()
+        }
+
         val prompt = """
-            أنشئ تفسيراً مرئياً متسلسلاً (٢ إلى ٣ مشاهد متتابعة) لسورة $surahName (رقم $surahNumber) الآية $ayahNumber:
-            "$ayahText"
-            ضوابط شرعية صارمة:
-            1. التفسير مستند إلى أمهات كتب التفسير الموثوقة (ابن كثير، السعدي، الطبري).
-            2. عند ورود ذكر الأنبياء (مثل سيدنا يوسف أو يعقوب أو موسى أو عيسى أو محمد عليهم السلام)، التزم بالأدب الشرعي التام: يُرمز للنبي بنور وقور أو هالة ضوئية مهيبة فقط دون تجسيد بشرى أو رسم وجه مطلقاً، واجعل isPropheticLight = true.
-            3. ضع كلمات حوارية أو معبّرة فوق كل عنصر/شخصية وتعريفات توضيحية قصيرة (elementLabels) تساعد المشاهد على فهم سياق الآية.
+            $scopeInstruction
+
+            ضوابط شرعية وإخراجية صارمة:
+            1. اعتمد في التفسير على أمهات كتب التفسير الموثوقة (تفسير ابن كثير، السعدي، الطبري).
+            2. عند ورود ذكر الأنبياء عليهم السلام أو الملائكة الكرام، التزم بالأدب الشرعي التام: يُرمز للنبي بنور وقور أو هالة ضوئية مهيبة فقط دون تجسيد بشرى أو رسم وجه مطلقاً، واجعل isPropheticLight = true.
+            3. لكل مشهد: اكتب narrationScript باللغة العربية الفصيحة السلسة الخالية من الرموز والنجوم ليقرأه الصوت المفسّر أثناء عرض المشهد، وحدد durationSeconds بين 10 و18 ثانية.
+            4. اختر visualMotif و backdropMood المناسبين لمعنى الآيات، وأدرج تسميات توضيحية (elementLabels) وكلمات معبّرة (dialogues).
         """.trimIndent()
 
         val jsonStr = runWithFallback(primaryVisualTafsirModel, fallbackVisualTafsirModel) { model ->
@@ -222,6 +280,8 @@ class AiIslamicRepository {
 
         val root = JSONObject(jsonStr)
         val scenesArr = root.getJSONArray("scenes")
+        val fallbackAyahText = ayahsList.firstOrNull { it.ayahNumber == (ayahNumber ?: 1) }?.text
+            ?: ayahsList.firstOrNull()?.text.orEmpty()
         return (0 until scenesArr.length()).map { i ->
             val obj = scenesArr.getJSONObject(i)
             val labelsArr = obj.optJSONArray("elementLabels")
@@ -241,16 +301,25 @@ class AiIslamicRepository {
                 }
             } else emptyList()
 
+            val summary = obj.optString("tafsirSummary", "")
+            val narration = obj.optString("narrationScript", "").ifBlank { summary }
+
             VisualTafsirScene(
                 sceneIndex = i + 1,
-                ayahRange = obj.optString("ayahRange", "الآية $ayahNumber"),
-                ayahArabicText = obj.optString("ayahArabicText", ayahText),
+                ayahRange = obj.optString(
+                    "ayahRange",
+                    if (mode == VisualTafsirMode.FULL_SURAH) "المشهد ${i + 1}" else "الآية ${ayahNumber ?: 1}"
+                ),
+                ayahArabicText = obj.optString("ayahArabicText", fallbackAyahText),
                 sceneTitle = obj.optString("sceneTitle", "مشهد التفسير ${i + 1}"),
-                backdropMood = obj.optString("backdropMood", "MOUNTAINS"),
+                backdropMood = obj.optString("backdropMood", "COSMOS"),
+                visualMotif = obj.optString("visualMotif", "CREATION_COSMOS"),
+                durationSeconds = obj.optInt("durationSeconds", 12).coerceIn(8, 22),
+                narrationScript = narration,
                 prophetLightSymbolism = obj.optString("prophetLightSymbolism", ""),
                 elementLabels = labels,
                 characterDialogues = dialogues,
-                tafsirSummary = obj.optString("tafsirSummary", "")
+                tafsirSummary = summary
             )
         }
     }

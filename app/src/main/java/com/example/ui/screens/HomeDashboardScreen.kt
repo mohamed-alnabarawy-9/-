@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,8 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
@@ -48,7 +47,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +62,6 @@ import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
 import com.example.ui.theme.IvoryText
-import com.example.ui.theme.MutedSandText
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.OnyxElevated
 import com.example.ui.theme.RoyalGold
@@ -74,8 +71,6 @@ import com.example.ui.theme.SoftChampagne
 fun HomeDashboardScreen(
     profile: UserProfile?,
     prayers: List<PrayerTimeEntry>,
-    isAmbientPlaying: Boolean,
-    onToggleAmbient: () -> Unit,
     onOpenSettings: () -> Unit,
     onNavigateSection: (AppSection) -> Unit
 ) {
@@ -101,7 +96,7 @@ fun HomeDashboardScreen(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Top Header Row: Settings icon strictly in physical top-right (start in RTL)
+            // Top Header Card: Settings icon in RTL top-start + Mosque quick link on opposite end
             item {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
@@ -116,7 +111,6 @@ fun HomeDashboardScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            // Top-Right (RTL Start): Familiar modern Settings Icon ("إعدادات النبراوي")
                             IconButton(
                                 onClick = onOpenSettings,
                                 modifier = Modifier
@@ -161,24 +155,19 @@ fun HomeDashboardScreen(
                                 )
                             }
 
-                            // Top-Left (RTL End): Ambient Nature Sound Control
                             IconButton(
-                                onClick = onToggleAmbient,
+                                onClick = { onNavigateSection(AppSection.SAVED) },
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
                                     .background(OnyxElevated)
-                                    .border(1.dp, if (isAmbientPlaying) RoyalGold else DeepBronzeGold, CircleShape)
-                                    .testTag("home_ambient_button")
+                                    .border(1.dp, DeepBronzeGold, CircleShape)
+                                    .testTag("home_vault_quick_button")
                             ) {
                                 Icon(
-                                    imageVector = if (isAmbientPlaying) {
-                                        Icons.AutoMirrored.Filled.VolumeUp
-                                    } else {
-                                        Icons.AutoMirrored.Filled.VolumeOff
-                                    },
-                                    contentDescription = "تبديل صوت الطبيعة الهادئ",
-                                    tint = if (isAmbientPlaying) BrightGold else MutedSandText,
+                                    imageVector = Icons.Filled.Bookmark,
+                                    contentDescription = "خانة الحفظ",
+                                    tint = RoyalGold,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -190,7 +179,9 @@ fun HomeDashboardScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 color = OnyxElevated,
                                 border = BorderStroke(0.9.dp, DeepBronzeGold),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigateSection(AppSection.PRAYERS) }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

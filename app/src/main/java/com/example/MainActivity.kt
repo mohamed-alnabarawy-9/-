@@ -31,11 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +41,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -62,13 +58,11 @@ import com.example.model.AppSection
 import com.example.model.HighlightColor
 import com.example.model.SavedCategory
 import com.example.model.UserGender
-import com.example.ui.auth.signOutUser
 import com.example.ui.screens.ConceptCorrectionScreen
 import com.example.ui.screens.DailyGrowthScreen
 import com.example.ui.screens.DailyInfoScreen
 import com.example.ui.screens.DuaScreen
 import com.example.ui.screens.FirstTimeOnboardingScreen
-import com.example.ui.screens.GoogleAuthGateScreen
 import com.example.ui.screens.HadithScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.NatureBackdrop
@@ -92,14 +86,6 @@ import com.example.ui.theme.SoftChampagne
 import com.example.viewmodel.DataUiState
 import com.example.viewmodel.IslamicAiViewModel
 import com.example.viewmodel.MainUserViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 
 private const val ROUTE_HOME = "home"
 private const val ROUTE_SETTINGS = "settings"
@@ -108,7 +94,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Mandatory App Check initialization BEFORE setContent, ViewModels, or Firebase ops
+        // Mandatory App Check initialization BEFORE setContent, ViewModels, or Firebase AI ops
         configureAppCheck(this, intent)
         enableEdgeToEdge()
 
@@ -120,62 +106,27 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
-    val listener = FirebaseAuth.AuthStateListener { auth ->
-        trySend(auth.currentUser)
-    }
-    addAuthStateListener(listener)
-    awaitClose { removeAuthStateListener(listener) }
-}
-
 @Composable
-fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    val user = currentUser
-
-    if (user == null) {
-        GoogleAuthGateScreen(onAuthSuccess = {})
-    } else {
-        key(user.uid) {
-            AuthenticatedAppRoot(
-                currentUserId = user.uid,
-                googleDisplayName = user.displayName.orEmpty(),
-                googleEmail = user.email
-            )
-        }
-    }
-}
-
-@Composable
-private fun AuthenticatedAppRoot(
-    currentUserId: String,
-    googleDisplayName: String,
-    googleEmail: String?
-) {
+fun AppNavigation() {
     val context = LocalContext.current
-    val soundEngine = remember(currentUserId) { SoundEngine(context.applicationContext) }
+    val soundEngine = remember { SoundEngine(context.applicationContext) }
     DisposableEffect(soundEngine) {
         onDispose { soundEngine.release() }
     }
 
     val userVm: MainUserViewModel = viewModel(
-        key = "user_$currentUserId",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val dbId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(dbId)
                 MainUserViewModel(
-                    userRepository = UserRepository(db),
-                    soundEngine = soundEngine,
-                    currentUserId = currentUserId
+                    userRepository = UserRepository(app),
+                    soundEngine = soundEngine
                 )
             }
         }
     )
 
     val aiVm: IslamicAiViewModel = viewModel(
-        key = "ai_$currentUserId",
         factory = viewModelFactory {
             initializer {
                 IslamicAiViewModel(
@@ -190,7 +141,6 @@ private fun AuthenticatedAppRoot(
     val savedItemsState by userVm.savedItemsState.collectAsStateWithLifecycle()
     val bookmarksState by userVm.quranBookmarksState.collectAsStateWithLifecycle()
     val schedulesState by userVm.schedulesState.collectAsStateWithLifecycle()
-    val isAmbientPlaying by soundEngine.isAmbientPlaying.collectAsStateWithLifecycle()
     val isSpeaking by soundEngine.isSpeaking.collectAsStateWithLifecycle()
     val statusFeedback by userVm.statusFeedback.collectAsStateWithLifecycle()
     val prayerWakeAlert by userVm.showPrayerWakeAlert.collectAsStateWithLifecycle()
@@ -204,16 +154,8 @@ private fun AuthenticatedAppRoot(
         }
     }
 
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-    val authScope = rememberCoroutineScope()
-
     when (val pState = profileState) {
         DataUiState.Loading -> {
-            var showSlowFallbackActions by remember { mutableStateOf(false) }
-            LaunchedEffect(Unit) {
-                kotlinx.coroutines.delay(4_000L)
-                showSlowFallbackActions = true
-            }
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 NatureBackdrop(drawableRes = R.drawable.img_nature_mountains_sunrise)
                 RoyalCard(modifier = Modifier.padding(24.dp)) {
@@ -224,44 +166,10 @@ private fun AuthenticatedAppRoot(
                         CircularProgressIndicator(color = RoyalGold)
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "جارٍ تهيئة حسابك في الدين الإسلامي...",
+                            text = "جارٍ تهيئة تطبيق الدين الإسلامي...",
                             color = BrightGold,
                             textAlign = TextAlign.Center
                         )
-                        if (showSlowFallbackActions) {
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Text(
-                                text = "استغرق الاتصال بالخادم وقتاً أطول من المعتاد.",
-                                color = SoftChampagne,
-                                style = MaterialTheme.typography.bodyMedium,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Royal3DButton(
-                                text = "المتابعة لإعداد الحساب الآن",
-                                onClick = { userVm.continueWithLocalOnboardingFallback() },
-                                modifier = Modifier.fillMaxWidth(),
-                                testTag = "loading_fallback_continue_button"
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Royal3DButton(
-                                    text = "إعادة المحاولة",
-                                    goldPrimary = false,
-                                    onClick = { userVm.retryObserveProfile() },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Royal3DButton(
-                                    text = "تسجيل الخروج",
-                                    goldPrimary = false,
-                                    onClick = { signOutUser(credentialManager, authScope) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -276,31 +184,21 @@ private fun AuthenticatedAppRoot(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(pState.message, color = IvoryText, textAlign = TextAlign.Center)
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         Royal3DButton(
-                            text = "المتابعة لإعداد الحساب الآن",
-                            onClick = { userVm.continueWithLocalOnboardingFallback() },
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "error_fallback_continue_button"
+                            text = "الدخول إلى التطبيق",
+                            onClick = {
+                                userVm.saveOnboardingAndProfile(
+                                    displayName = "مسلم كريم",
+                                    gender = UserGender.MALE,
+                                    city = IslamicStaticCatalog.cities.first(),
+                                    notifyPrayer = true,
+                                    notifyDailyInfo = true,
+                                    notifyDhikr = true
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Royal3DButton(
-                                text = "إعادة المحاولة",
-                                goldPrimary = false,
-                                onClick = { userVm.retryObserveProfile() },
-                                modifier = Modifier.weight(1f)
-                            )
-                            Royal3DButton(
-                                text = "تغيير الحساب",
-                                goldPrimary = false,
-                                onClick = { signOutUser(credentialManager, authScope) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
                     }
                 }
             }
@@ -309,31 +207,19 @@ private fun AuthenticatedAppRoot(
         is DataUiState.Success -> {
             val profile = pState.data
             if (profile == null || !profile.onboardingCompleted) {
-                // Start gentle ambient nature sound on initial entry
-                LaunchedEffect(Unit) {
-                    soundEngine.startAmbientNatureSound()
-                }
                 FirstTimeOnboardingScreen(
-                    initialDisplayName = googleDisplayName,
-                    googleEmail = googleEmail,
-                    onComplete = { name, gender, city, nPrayer, nDaily, nDhikr, ambient ->
+                    onComplete = { name, gender, city, nPrayer, nDaily, nDhikr ->
                         userVm.saveOnboardingAndProfile(
                             displayName = name,
                             gender = gender,
                             city = city,
                             notifyPrayer = nPrayer,
                             notifyDailyInfo = nDaily,
-                            notifyDhikr = nDhikr,
-                            ambientSoundEnabled = ambient
+                            notifyDhikr = nDhikr
                         )
                     }
                 )
             } else {
-                // Start soothing ambient water/rain/birds sound upon entry if user enabled it
-                LaunchedEffect(profile.ambientSoundEnabled) {
-                    soundEngine.toggleAmbientNatureSound(profile.ambientSoundEnabled)
-                }
-
                 val navController = rememberNavController()
                 val prayers = remember(profile.latitude, profile.longitude) {
                     userVm.computePrayersForProfile(profile)
@@ -345,12 +231,6 @@ private fun AuthenticatedAppRoot(
 
                 var tafsirTargetSurah by remember { mutableIntStateOf(12) } // Surah Yusuf default showcase
                 var tafsirTargetAyah by remember { mutableIntStateOf(4) }
-
-                val toggleAmbient = {
-                    val next = !isAmbientPlaying
-                    soundEngine.toggleAmbientNatureSound(next)
-                    userVm.updateProfileSettings { it.copy(ambientSoundEnabled = next) }
-                }
 
                 Scaffold(
                     snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -365,8 +245,6 @@ private fun AuthenticatedAppRoot(
                             HomeDashboardScreen(
                                 profile = profile,
                                 prayers = prayers,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
                                 onNavigateSection = { section -> navController.navigate(section.route) }
                             )
@@ -375,12 +253,9 @@ private fun AuthenticatedAppRoot(
                         composable(ROUTE_SETTINGS) {
                             SettingsScreen(
                                 profile = profile,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onSaveProfile = { updated ->
                                     userVm.updateProfileSettings { updated }
                                 },
-                                onSignedOut = { /* authStateFlow switches to GoogleAuthGateScreen */ },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -398,8 +273,6 @@ private fun AuthenticatedAppRoot(
                                 isSurahLoading = isSurahLoading,
                                 bookmarks = bookmarks,
                                 playingAyahKey = playingKey,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onSelectSurah = { userVm.loadSurah(it) },
                                 onUpdateDisplayPrefs = { fontStyle, sizeSp, reciterId ->
                                     userVm.updateQuranDisplayPrefs(fontStyle, sizeSp, reciterId)
@@ -444,20 +317,21 @@ private fun AuthenticatedAppRoot(
                                 ayahsForSurah = ayahs,
                                 profile = profile,
                                 visualTafsirState = tafsirState,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onSelectSurah = { s ->
                                     tafsirTargetSurah = s
                                     userVm.loadSurah(s)
                                 },
-                                onRequestVisualTafsir = { name, sNum, aNum, text ->
-                                    aiVm.loadVisualTafsir(name, sNum, aNum, text)
+                                onRequestVisualTafsir = { mode, name, sNum, aNum, ayahsList ->
+                                    aiVm.loadVisualTafsir(mode, name, sNum, aNum, ayahsList)
                                 },
                                 onPlayRecitation = { ayah, reciter ->
                                     userVm.playAyahRecitation(ayah, reciter, autoContinue = false)
                                 },
                                 onSpeakNarrator = { txt -> soundEngine.speakArabic(txt, gender) },
-                                onStopAudio = { userVm.stopRecitation() },
+                                onStopAudio = {
+                                    userVm.stopRecitation()
+                                    soundEngine.stopSpeaking()
+                                },
                                 onSaveTafsir = { title, content, ref ->
                                     userVm.saveItemToVault(SavedCategory.QURAN, title, content, ref)
                                 },
@@ -486,8 +360,6 @@ private fun AuthenticatedAppRoot(
                                 recitationState = recState,
                                 userName = profile.displayName,
                                 gender = gender,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onSelectSurah = { userVm.loadSurah(it) },
                                 onStartRecording = { soundEngine.startVoiceRecording() },
                                 onStopRecording = { soundEngine.stopVoiceRecording(discard = false) },
@@ -535,8 +407,6 @@ private fun AuthenticatedAppRoot(
                                 recordingSeconds = recSecs,
                                 hasRecordedAudio = hasRec,
                                 voiceQualityState = vqState,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onSelectSurah = { userVm.loadSurah(it) },
                                 onPlayReferenceAyah = { ayah ->
                                     userVm.playAyahRecitation(ayah, reciter, autoContinue = false)
@@ -568,8 +438,6 @@ private fun AuthenticatedAppRoot(
                             val checkState by aiVm.conceptCheckState.collectAsStateWithLifecycle()
                             ConceptCorrectionScreen(
                                 conceptCheckState = checkState,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onVerifyConcept = { aiVm.verifyDailyConcept(it) },
                                 onSaveCorrection = { item ->
                                     userVm.saveItemToVault(
@@ -592,8 +460,6 @@ private fun AuthenticatedAppRoot(
                                 dateKey = dateKey,
                                 facts = facts,
                                 aiRefreshState = refreshState,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onCheckMidnightRefresh = { aiVm.checkMidnightRefresh() },
                                 onRefreshWithAi = { aiVm.refreshDailyFactsWithAi() },
                                 onSaveFact = { fact ->
@@ -617,8 +483,6 @@ private fun AuthenticatedAppRoot(
                                 messages = messages,
                                 isStreaming = isStreaming,
                                 errorMsg = errMsg,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onSendQuestion = { q ->
                                     aiVm.sendSheikhQuestion(q, profile.displayName, gender)
                                 },
@@ -638,8 +502,6 @@ private fun AuthenticatedAppRoot(
                             val hadithState by aiVm.hadithAiState.collectAsStateWithLifecycle()
                             HadithScreen(
                                 hadithAiState = hadithState,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onQueryHadithAi = { aiVm.queryHadith(it) },
                                 onSpeakHadith = { txt -> soundEngine.speakArabic(txt, gender) },
                                 onSaveHadith = { title, content, ref ->
@@ -655,8 +517,6 @@ private fun AuthenticatedAppRoot(
                             DuaScreen(
                                 duaResultState = duaState,
                                 duaTimingState = timingState,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onFindDuas = { need ->
                                     aiVm.findDuasForNeed(need, profile.displayName, gender)
                                 },
@@ -678,8 +538,6 @@ private fun AuthenticatedAppRoot(
                                 questionsState = qsState,
                                 scheduleState = schedState,
                                 savedSchedules = schedules,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onStartPlanning = { goals ->
                                     aiVm.startDailyPlanning(goals, profile.displayName, gender)
                                 },
@@ -706,8 +564,6 @@ private fun AuthenticatedAppRoot(
                                 prayers = prayers,
                                 prayerBenefitState = benefitState,
                                 isSpeaking = isSpeaking,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onSelectAdhanVoice = { voiceId ->
                                     userVm.updateProfileSettings { it.copy(preferredAdhanVoiceId = voiceId) }
                                 },
@@ -729,8 +585,6 @@ private fun AuthenticatedAppRoot(
                             SavedVaultScreen(
                                 savedItems = savedItems,
                                 bookmarks = bookmarks,
-                                isAmbientPlaying = isAmbientPlaying,
-                                onToggleAmbient = toggleAmbient,
                                 onDeleteSavedItem = { userVm.deleteSavedItem(it) },
                                 onDeleteBookmark = { s, a -> userVm.deleteQuranBookmark(s, a) },
                                 onOpenSurahAyah = { sNum ->

@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -25,6 +28,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -32,6 +36,8 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,12 +47,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.IslamicStaticCatalog
+import com.example.data.PrayerTimeCalculator
 import com.example.model.HighlightColor
 import com.example.model.PrayerTimeEntry
 import com.example.model.QuranBookmark
@@ -56,6 +70,7 @@ import com.example.model.UserProfile
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
+import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.IvoryText
@@ -73,8 +88,6 @@ fun PrayersScreen(
     prayers: List<PrayerTimeEntry>,
     prayerBenefitState: AiTaskState<String>,
     isSpeaking: Boolean,
-    isAmbientPlaying: Boolean,
-    onToggleAmbient: () -> Unit,
     onSelectAdhanVoice: (String) -> Unit,
     onTriggerPrayerWakeAlert: (PrayerTimeEntry, String) -> Unit,
     onRequestSpokenBenefit: (String) -> Unit,
@@ -88,22 +101,31 @@ fun PrayersScreen(
     }
     var chosenPrayerForBenefit by remember { mutableStateOf("الفجر") }
     var activeGuidanceTab by remember { mutableStateOf(0) } // 0: بعد الصلاة, 1: قبل الصلاة, 2: الأحكام والآداب
+    val nextPrayer = remember(prayers) { prayers.firstOrNull { it.isNext } ?: prayers.firstOrNull() }
+    val minsLeft = remember(prayers) { PrayerTimeCalculator.minutesUntilNextPrayer(prayers) }
+    val hoursLeft = minsLeft / 60
+    val remMins = minsLeft % 60
+    val countdownLabel = if (hoursLeft > 0) "${hoursLeft} ساعة و ${remMins} دقيقة" else "${remMins} دقيقة"
 
     Box(modifier = Modifier.fillMaxSize()) {
-        NatureBackdrop(drawableRes = R.drawable.img_nature_dawn_sky)
+        // Warm mosque Mihrab sunlit marble interior
+        NatureBackdrop(drawableRes = R.drawable.img_bg_prayer_mihrab)
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .navigationBarsPadding()
         ) {
-            RoyalSectionTopBar(
-                title = "قسم الصلوات",
-                isAmbientPlaying = isAmbientPlaying,
-                onToggleAmbient = onToggleAmbient,
+            DistinctSectionTopBar(
+                title = "محراب الصلوات الخمس",
+                subtitle = "أوقات الصلاة في ${profile?.locationCity ?: "مكة المكرمة"}",
+                accentColor = BrightGold,
                 onBack = {
                     onStopSpeech()
                     onBack()
+                },
+                trailingContent = {
+                    Icon(Icons.Filled.Mosque, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
                 }
             )
 
@@ -113,15 +135,26 @@ fun PrayersScreen(
                     .padding(horizontal = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // 1. Local Prayer Times Card
+                // 0. Mihrab Arch Next-Prayer Sanctuary Dial
+                if (nextPrayer != null) {
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        MihrabCountdownArchHero(
+                            nextPrayer = nextPrayer,
+                            countdownLabel = countdownLabel,
+                            city = profile?.locationCity ?: "مكة المكرمة"
+                        )
+                    }
+                }
+
+                // 1. Mosque Schedule Board
                 item {
-                    Spacer(modifier = Modifier.height(6.dp))
                     RoyalCard(borderColor = BrightGold) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Mosque, contentDescription = null, tint = BrightGold)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "مواقيت الصلاة في ${profile?.locationCity ?: "مكة المكرمة"}",
+                                text = "لوحة مواقيت اليوم",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = BrightGold
                             )
@@ -173,7 +206,7 @@ fun PrayersScreen(
                 // 2. Adhan / Takbir Voice Selector
                 item {
                     RoyalCard {
-                        Text("اختيار صوت النداء والتكبير العذب القوي", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                        Text("اختيار صوت المؤذن والتكبير العذب", style = MaterialTheme.typography.titleMedium, color = BrightGold)
                         Spacer(modifier = Modifier.height(8.dp))
                         IslamicStaticCatalog.adhanVoices.forEach { v ->
                             val chosen = v.id == selectedVoice.id
@@ -195,7 +228,7 @@ fun PrayersScreen(
                     }
                 }
 
-                // 3. Spoken Prayer & Per-Rakaat Benefits ("فائدة الصلاة بالتحدث")
+                // 3. Spoken Prayer & Per-Rakaat Benefits
                 item {
                     RoyalCard(borderColor = BrightGold) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -205,7 +238,7 @@ fun PrayersScreen(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "اختر الصلاة لسماع شرح صوتي دافئ ووقور مخصص لنوع صوتك عن حكمة الصلاة وفائدة كل ركعة.",
+                            text = "اختر الصلاة لسماع شرح صوتي دافئ ووقور عن حكمة الصلاة وفضل كل ركعة.",
                             color = MutedSandText,
                             fontSize = 12.5.sp
                         )
@@ -332,11 +365,82 @@ fun PrayersScreen(
 }
 
 @Composable
+private fun MihrabCountdownArchHero(
+    nextPrayer: PrayerTimeEntry,
+    countdownLabel: String,
+    city: String
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = ObsidianBlack.copy(alpha = 0.91f),
+        border = BorderStroke(1.4.dp, BrightGold),
+        shadowElevation = 10.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val w = size.width
+                val h = size.height
+                val archPath = Path().apply {
+                    moveTo(20f, h - 6f)
+                    lineTo(20f, h * 0.42f)
+                    quadraticTo(w * 0.25f, 4f, w * 0.5f, 4f)
+                    quadraticTo(w * 0.75f, 4f, w - 20f, h * 0.42f)
+                    lineTo(w - 20f, h - 6f)
+                }
+                drawPath(
+                    path = archPath,
+                    brush = Brush.verticalGradient(listOf(BrightGold, DeepBronzeGold.copy(alpha = 0.4f))),
+                    style = Stroke(width = 2.5f, cap = StrokeCap.Round)
+                )
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(vertical = 10.dp)
+            ) {
+                Text(
+                    text = "الصلاة القادمة في $city",
+                    color = SoftChampagne,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "${nextPrayer.nameAr} • ${nextPrayer.timeFormatted}",
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontFamily = AmiriFontFamily,
+                        color = BrightGold,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 26.sp
+                    )
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = EmeraldAccent.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, BrightGold)
+                ) {
+                    Text(
+                        text = "متبقي $countdownLabel",
+                        color = IvoryText,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun SavedVaultScreen(
     savedItems: List<SavedItem>,
     bookmarks: List<QuranBookmark>,
-    isAmbientPlaying: Boolean,
-    onToggleAmbient: () -> Unit,
     onDeleteSavedItem: (String) -> Unit,
     onDeleteBookmark: (Int, Int) -> Unit,
     onOpenSurahAyah: (Int) -> Unit,
@@ -345,25 +449,49 @@ fun SavedVaultScreen(
 ) {
     var selectedFilter by remember { mutableStateOf<SavedCategory?>(null) }
     var showBookmarksTab by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
 
-    val filteredItems = remember(savedItems, selectedFilter) {
-        if (selectedFilter == null) savedItems
-        else savedItems.filter { it.category == selectedFilter?.name }
+    val filteredItems = remember(savedItems, selectedFilter, searchQuery) {
+        val byCat = if (selectedFilter == null) savedItems else savedItems.filter { it.category == selectedFilter?.name }
+        val q = searchQuery.trim()
+        if (q.isEmpty()) byCat
+        else byCat.filter { it.title.contains(q) || it.content.contains(q) || it.reference.contains(q) }
+    }
+    val filteredBookmarks = remember(bookmarks, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) bookmarks
+        else bookmarks.filter { it.surahName.contains(q) || it.ayahText.contains(q) }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        NatureBackdrop(drawableRes = R.drawable.img_nature_valley_waterfall)
+        NatureBackdrop(drawableRes = R.drawable.img_nature_mountains_sunrise)
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .navigationBarsPadding()
         ) {
-            RoyalSectionTopBar(
-                title = "خانة الحفظ",
-                isAmbientPlaying = isAmbientPlaying,
-                onToggleAmbient = onToggleAmbient,
-                onBack = onBack
+            DistinctSectionTopBar(
+                title = "خزانة المحفوظات",
+                subtitle = "مكتبتك من الآيات والأدعية والأحاديث والفتاوى",
+                accentColor = RoyalGold,
+                onBack = onBack,
+                trailingContent = {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(EmeraldAccent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${savedItems.size + bookmarks.size}",
+                            color = BrightGold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
             )
 
             LazyColumn(
@@ -372,8 +500,42 @@ fun SavedVaultScreen(
                     .padding(horizontal = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Vault Search Bar & Summary Banner
                 item {
                     Spacer(modifier = Modifier.height(6.dp))
+                    RoyalCard(borderColor = BrightGold) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("المكتبة الشخصية الموثقة", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                            Text(
+                                text = "${savedItems.size} محفوظة • ${bookmarks.size} آية",
+                                color = EmeraldBright,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("ابحث في محفوظاتك وآياتك...", color = MutedSandText) },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = RoyalGold) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = RoyalGold,
+                                unfocusedBorderColor = DeepBronzeGold,
+                                focusedTextColor = IvoryText,
+                                unfocusedTextColor = IvoryText
+                            )
+                        )
+                    }
+                }
+
+                item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
                             FilterChip(
@@ -418,14 +580,14 @@ fun SavedVaultScreen(
                 }
 
                 if (showBookmarksTab) {
-                    if (bookmarks.isEmpty()) {
+                    if (filteredBookmarks.isEmpty()) {
                         item {
                             RoyalCard {
-                                Text("لا توجد آيات معلّمة بعد. اضغط مطولاً على أي آية في القرآن الكريم لتعليمها بالخط الأزرق أو أي لون تختاره.", color = MutedSandText)
+                                Text("لا توجد آيات معلّمة مطابقة. اضغط مطولاً على أي آية في القرآن الكريم لتعليمها.", color = MutedSandText)
                             }
                         }
                     } else {
-                        items(bookmarks, key = { "${it.surahNumber}_${it.ayahNumber}" }) { bm ->
+                        items(filteredBookmarks, key = { "${it.surahNumber}_${it.ayahNumber}" }) { bm ->
                             val hl = HighlightColor.fromRaw(bm.highlightColor)
                             RoyalCard {
                                 Row(
@@ -460,7 +622,7 @@ fun SavedVaultScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Filled.Bookmark, contentDescription = null, tint = RoyalGold)
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("خانة الحفظ فارغة حالياً في هذا التصنيف. يمكنك حفظ الآيات والأدعية والأحاديث والمعلومات من أي قسم.", color = MutedSandText)
+                                    Text("لا توجد عناصر محفوظة في هذا التصنيف حالياً.", color = MutedSandText)
                                 }
                             }
                         }

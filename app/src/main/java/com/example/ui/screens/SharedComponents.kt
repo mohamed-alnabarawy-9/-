@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,8 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,8 +44,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -60,20 +63,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.IslamicStaticCatalog
+import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSandText
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.OnyxElevated
-import com.example.ui.theme.OnyxSurface
 import com.example.ui.theme.RoyalCharcoal
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.SoftChampagne
 
 /**
- * Displays the system-selected 4K natural landscape at 100% clarity:
- * NO blur, NO dark veil, NO tinted scrim covering the scenery.
+ * Displays the section's high-resolution atmospheric backdrop at 100% clarity:
+ * NO blur, NO dark veil, NO tinted scrim covering the artwork.
  */
 @Composable
 fun NatureBackdrop(
@@ -82,10 +85,131 @@ fun NatureBackdrop(
 ) {
     Image(
         painter = painterResource(id = drawableRes),
-        contentDescription = "منظر طبيعي يعكس عظمة خلق الله",
+        contentDescription = "خلفية تعبّر عن أجواء القسم",
         contentScale = ContentScale.Crop,
         modifier = modifier.fillMaxSize()
     )
+}
+
+/**
+ * Bespoke independent top header for each section with its own accent hue, subtitle, and optional trailing tool.
+ */
+@Composable
+fun DistinctSectionTopBar(
+    title: String,
+    subtitle: String,
+    accentColor: Color,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailingContent: @Composable () -> Unit = { Spacer(modifier = Modifier.size(48.dp)) }
+) {
+    Surface(
+        color = ObsidianBlack.copy(alpha = 0.90f),
+        border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.75f)),
+        shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp),
+        shadowElevation = 10.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(OnyxElevated)
+                        .border(1.dp, accentColor.copy(alpha = 0.7f), CircleShape)
+                        .testTag("section_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "رجوع",
+                        tint = accentColor
+                    )
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontFamily = AmiriFontFamily,
+                            color = accentColor,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 23.sp
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = SoftChampagne,
+                                fontSize = 11.5.sp
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.size(48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    trailingContent()
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Subtle geometric corner arabesque accent drawn cleanly on Canvas without obscuring underlying scenery.
+ */
+@Composable
+fun AtmosphericCornerAccent(
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.fillMaxWidth().height(18.dp)) {
+        val midX = size.width / 2f
+        val y = size.height / 2f
+        drawLine(
+            brush = Brush.horizontalGradient(
+                listOf(Color.Transparent, accentColor.copy(alpha = 0.85f), Color.Transparent)
+            ),
+            start = Offset(24f, y),
+            end = Offset(size.width - 24f, y),
+            strokeWidth = 2.2f,
+            cap = StrokeCap.Round
+        )
+        val diamond = Path().apply {
+            moveTo(midX, y - 7f)
+            lineTo(midX + 9f, y)
+            lineTo(midX, y + 7f)
+            lineTo(midX - 9f, y)
+            close()
+        }
+        drawPath(diamond, color = accentColor)
+        drawPath(diamond, color = ObsidianBlack, style = Stroke(width = 1.2f))
+    }
 }
 
 /**
@@ -120,7 +244,6 @@ fun Royal3DSectionTile(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Section name ABOVE the tile (styled cleanly in a crisp obsidian pill so it is readable over any 4K sky/mountain without dimming the background)
         Surface(
             color = ObsidianBlack.copy(alpha = 0.90f),
             shape = RoundedCornerShape(50),
@@ -141,7 +264,6 @@ fun Royal3DSectionTile(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Tactile 3D black-and-gold physical button
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -151,7 +273,6 @@ fun Royal3DSectionTile(
                     scaleY = scale
                 }
         ) {
-            // 3D Extruded Gold/Bronze Base Layer
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -166,7 +287,6 @@ fun Royal3DSectionTile(
                     )
             )
 
-            // 3D Top Face (Obsidian Black with Royal Gold Bevel)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -235,7 +355,6 @@ fun Royal3DSectionTile(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Short intriguing description BELOW the tile
         Surface(
             color = ObsidianBlack.copy(alpha = 0.88f),
             shape = RoundedCornerShape(12.dp),
@@ -282,7 +401,6 @@ fun Royal3DButton(
             .height(54.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.5f }
     ) {
-        // 3D Bottom Edge
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -293,7 +411,6 @@ fun Royal3DButton(
                 .background(if (goldPrimary) DeepBronzeGold else RoyalGold.copy(alpha = 0.6f))
         )
 
-        // 3D Top Face
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -373,74 +490,6 @@ fun RoyalCard(
             modifier = Modifier.padding(contentPadding),
             content = content
         )
-    }
-}
-
-@Composable
-fun RoyalSectionTopBar(
-    title: String,
-    isAmbientPlaying: Boolean,
-    onToggleAmbient: () -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = ObsidianBlack.copy(alpha = 0.92f),
-        border = BorderStroke(1.dp, DeepBronzeGold),
-        shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
-        shadowElevation = 8.dp,
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("section_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "رجوع",
-                    tint = BrightGold
-                )
-            }
-
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    color = BrightGold,
-                    fontWeight = FontWeight.Bold
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Center
-            )
-
-            IconButton(
-                onClick = onToggleAmbient,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("ambient_sound_toggle")
-            ) {
-                Icon(
-                    imageVector = if (isAmbientPlaying) {
-                        Icons.AutoMirrored.Filled.VolumeUp
-                    } else {
-                        Icons.AutoMirrored.Filled.VolumeOff
-                    },
-                    contentDescription = "صوت الطبيعة الهادئ",
-                    tint = if (isAmbientPlaying) RoyalGold else MutedSandText
-                )
-            }
-        }
     }
 }
 

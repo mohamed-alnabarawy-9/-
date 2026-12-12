@@ -5,15 +5,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiIslamicRepository
 import com.example.data.IslamicStaticCatalog
+import com.example.data.QuranNetworkRepository
 import com.example.data.SoundEngine
 import com.example.model.ConceptCorrectionItem
 import com.example.model.DailyFactItem
 import com.example.model.DuaRecommendationResult
 import com.example.model.DuaTimingGuidance
 import com.example.model.PrayerTimeEntry
+import com.example.model.QuranAyah
 import com.example.model.RecitationTestResult
 import com.example.model.SheikhChatMessage
 import com.example.model.UserGender
+import com.example.model.VisualTafsirMode
 import com.example.model.VisualTafsirScene
 import com.example.model.VoiceJudgingMode
 import com.example.model.VoiceQualityResult
@@ -97,24 +100,41 @@ class IslamicAiViewModel(
         }
     }
 
-    // 2. Visual Tafsir
+    // 2. Visual Tafsir Video (Full Surah or Specific Ayah)
     private val _visualTafsirState = MutableStateFlow<AiTaskState<List<VisualTafsirScene>>>(AiTaskState.Idle)
     val visualTafsirState: StateFlow<AiTaskState<List<VisualTafsirScene>>> = _visualTafsirState.asStateFlow()
 
-    fun loadVisualTafsir(surahName: String, surahNumber: Int, ayahNumber: Int, ayahText: String) {
+    fun loadVisualTafsir(
+        mode: VisualTafsirMode,
+        surahName: String,
+        surahNumber: Int,
+        ayahNumber: Int?,
+        ayahs: List<QuranAyah>
+    ) {
         _visualTafsirState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
-                val scenes = aiRepository.generateVisualTafsirScenes(surahName, surahNumber, ayahNumber, ayahText)
+                val resolvedAyahs = if (ayahs.isNotEmpty() && ayahs.firstOrNull()?.surahNumber == surahNumber) {
+                    ayahs
+                } else {
+                    QuranNetworkRepository.getSurahAyahs(surahNumber)
+                }
+                val scenes = aiRepository.generateVisualTafsirScenes(
+                    mode = mode,
+                    surahName = surahName,
+                    surahNumber = surahNumber,
+                    ayahNumber = ayahNumber,
+                    ayahsList = resolvedAyahs
+                )
                 _visualTafsirState.value = AiTaskState.Success(scenes)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Visual tafsir timeout", e)
-                _visualTafsirState.value = AiTaskState.Error("استغرق توليد المشهد وقتاً أطول من المعتاد، حاول مجدداً.")
+                _visualTafsirState.value = AiTaskState.Error("استغرق إنتاج فيديو التفسير وقتاً أطول من المعتاد، يُرجى المحاولة مجدداً.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Visual tafsir error", e)
-                _visualTafsirState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر إنشاء التفسير المرئي.")
+                _visualTafsirState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر إنشاء فيديو التفسير المرئي.")
             }
         }
     }

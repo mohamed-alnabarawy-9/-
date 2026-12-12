@@ -26,19 +26,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -50,15 +46,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -66,18 +59,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.IslamicStaticCatalog
 import com.example.model.CityLocation
 import com.example.model.UserGender
-import com.example.ui.auth.attemptAutoSignIn
-import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
-import com.example.ui.theme.EmeraldAccent
-import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSandText
 import com.example.ui.theme.ObsidianBlack
@@ -87,162 +75,17 @@ import com.example.ui.theme.SoftChampagne
 import com.google.android.gms.location.LocationServices
 import java.util.Locale
 
-@Composable
-fun GoogleAuthGateScreen(
-    onAuthSuccess: () -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    var autoSignInJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-
-    LaunchedEffect(Unit) {
-        autoSignInJob = attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = { /* wait for interactive Google Sign-In */ },
-            scope = scope
-        )
-    }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Pure, crisp 4K nature landscape with NO blur and NO dark overlay
-        NatureBackdrop(drawableRes = R.drawable.img_nature_mountains_sunrise)
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 22.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Top Sovereign Emblem Card
-            RoyalCard(
-                modifier = Modifier.padding(top = 12.dp),
-                borderColor = RoyalGold
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "الدين الإسلامي",
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontFamily = AmiriFontFamily,
-                            color = BrightGold,
-                            fontSize = 38.sp
-                        ),
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "﴿سَنُرِيهِمْ آيَاتِنَا فِي الْآفَاقِ وَفِي أَنفُسِهِمْ حَتَّىٰ يَتَبَيَّنَ لَهُمْ أَنَّهُ الْحَقُّ﴾",
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontFamily = AmiriFontFamily,
-                            color = SoftChampagne,
-                            fontSize = 18.sp
-                        ),
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-
-            // Bottom Sign-In Card
-            RoyalCard(borderColor = RoyalGold) {
-                Text(
-                    text = "مرحباً بك في رفيقك اليومي",
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        color = BrightGold,
-                        fontWeight = FontWeight.Bold
-                    )
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "سجّل الدخول بحساب جوجل لحفظ تفضيلاتك، آياتك المعلّمة، محفوظاتك، وجداولك اليومية بأمان.",
-                    style = MaterialTheme.typography.bodyMedium.copy(color = IvoryText)
-                )
-                if (errorMsg != null) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = errorMsg.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium.copy(color = ErrorCrimson)
-                    )
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-                if (isLoading) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(color = RoyalGold, modifier = Modifier.size(28.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text("جارٍ ربط حساب جوجل...", color = SoftChampagne)
-                    }
-                } else {
-                    Royal3DButton(
-                        text = "تسجيل الدخول وربط حساب جوجل",
-                        icon = Icons.Filled.AccountCircle,
-                        testTag = "google_signin_button",
-                        onClick = {
-                            autoSignInJob?.cancel()
-                            isLoading = true
-                            errorMsg = null
-                            onGoogleSignInClicked(
-                                context = context,
-                                credentialManager = credentialManager,
-                                onAuthSuccess = {
-                                    isLoading = false
-                                    onAuthSuccess()
-                                },
-                                onAuthError = { msg ->
-                                    isLoading = false
-                                    errorMsg = msg
-                                },
-                                scope = scope,
-                                onAuthCancelled = {
-                                    isLoading = false
-                                }
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = IslamicStaticCatalog.FIXED_APP_DUA,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        color = MutedSandText,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp
-                    ),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-    }
-}
-
 @SuppressLint("MissingPermission")
 @Composable
 fun FirstTimeOnboardingScreen(
-    initialDisplayName: String,
-    googleEmail: String?,
+    initialDisplayName: String = "",
     onComplete: (
         displayName: String,
         gender: UserGender,
         city: CityLocation,
         notifyPrayer: Boolean,
         notifyDailyInfo: Boolean,
-        notifyDhikr: Boolean,
-        ambientSoundEnabled: Boolean
+        notifyDhikr: Boolean
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -256,7 +99,6 @@ fun FirstTimeOnboardingScreen(
     var notifyPrayer by remember { mutableStateOf(true) }
     var notifyDailyInfo by remember { mutableStateOf(true) }
     var notifyDhikr by remember { mutableStateOf(true) }
-    var ambientEnabled by remember { mutableStateOf(true) }
 
     val filteredCities = remember(citySearchQuery) {
         val q = citySearchQuery.trim()
@@ -325,16 +167,23 @@ fun FirstTimeOnboardingScreen(
         ) {
             RoyalCard(borderColor = RoyalGold) {
                 Text(
+                    text = "الدين الإسلامي",
+                    style = MaterialTheme.typography.displayLarge.copy(
+                        fontFamily = AmiriFontFamily,
+                        color = BrightGold,
+                        fontSize = 34.sp
+                    ),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
                     text = "إعداد الدخول الأول والموافقات",
                     style = MaterialTheme.typography.headlineMedium.copy(color = BrightGold)
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (!googleEmail.isNullOrBlank()) {
-                        "الحساب المرتبط: $googleEmail"
-                    } else {
-                        "اضبط بياناتك لتخصيص الصوت والتخاطب ومواقيت الصلاة بدقة."
-                    },
+                    text = "اضبط بياناتك لتخصيص الصوت والتخاطب ومواقيت الصلاة بدقة.",
                     style = MaterialTheme.typography.bodyMedium.copy(color = SoftChampagne)
                 )
             }
@@ -516,13 +365,6 @@ fun FirstTimeOnboardingScreen(
                     checked = notifyDhikr,
                     onCheckedChange = { notifyDhikr = it }
                 )
-                ConsentSwitchRow(
-                    title = "صوت الطبيعة الهادئ عند الدخول",
-                    subtitle = "أوافق على تشغيل صوت المياه والمطر والعصافير الهادئ تلقائياً.",
-                    checked = ambientEnabled,
-                    onCheckedChange = { ambientEnabled = it },
-                    icon = Icons.AutoMirrored.Filled.VolumeUp
-                )
             }
 
             Royal3DButton(
@@ -536,8 +378,7 @@ fun FirstTimeOnboardingScreen(
                         selectedCity,
                         notifyPrayer,
                         notifyDailyInfo,
-                        notifyDhikr,
-                        ambientEnabled
+                        notifyDhikr
                     )
                 },
                 modifier = Modifier.fillMaxWidth()

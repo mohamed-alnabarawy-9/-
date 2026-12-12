@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,7 +64,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -109,8 +113,6 @@ fun RecitationTestScreen(
     recitationState: AiTaskState<RecitationTestResult>,
     userName: String,
     gender: UserGender,
-    isAmbientPlaying: Boolean,
-    onToggleAmbient: () -> Unit,
     onSelectSurah: (Int) -> Unit,
     onStartRecording: () -> Boolean,
     onStopRecording: () -> ByteArray?,
@@ -171,14 +173,17 @@ fun RecitationTestScreen(
     val rangeLabel = "من الآية $startAyah إلى الآية $safeEnd"
 
     Box(modifier = Modifier.fillMaxSize()) {
-        NatureBackdrop(drawableRes = R.drawable.img_nature_valley_waterfall)
+        NatureBackdrop(drawableRes = R.drawable.img_bg_mushaf_sanctuary)
 
         Column(modifier = Modifier.fillMaxSize()) {
-            RoyalSectionTopBar(
-                title = "التسميع للشيخ",
-                isAmbientPlaying = isAmbientPlaying,
-                onToggleAmbient = onToggleAmbient,
-                onBack = onBack
+            DistinctSectionTopBar(
+                title = "حلقة التسميع للشيخ",
+                subtitle = "اختبر حفظك بصوتك مع تصحيح فوري دقيق",
+                accentColor = EmeraldBright,
+                onBack = onBack,
+                trailingContent = {
+                    Icon(Icons.Filled.Mic, contentDescription = null, tint = EmeraldBright, modifier = Modifier.size(22.dp))
+                }
             )
 
             LazyColumn(
@@ -541,8 +546,6 @@ fun VoiceQualityScreen(
     recordingSeconds: Int,
     hasRecordedAudio: Boolean,
     voiceQualityState: AiTaskState<VoiceQualityResult>,
-    isAmbientPlaying: Boolean,
-    onToggleAmbient: () -> Unit,
     onSelectSurah: (Int) -> Unit,
     onPlayReferenceAyah: (QuranAyah) -> Unit,
     onStartRecording: () -> Boolean,
@@ -599,11 +602,14 @@ fun VoiceQualityScreen(
         NatureBackdrop(drawableRes = R.drawable.img_nature_sea_horizon)
 
         Column(modifier = Modifier.fillMaxSize()) {
-            RoyalSectionTopBar(
-                title = "الصوت والجودة",
-                isAmbientPlaying = isAmbientPlaying,
-                onToggleAmbient = onToggleAmbient,
-                onBack = onBack
+            DistinctSectionTopBar(
+                title = "ستوديو الصوت والمقامات",
+                subtitle = "تحكيم التجويد والترتيل والمقام الصوتي",
+                accentColor = Color(0xFF7DD3FC),
+                onBack = onBack,
+                trailingContent = {
+                    Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(22.dp))
+                }
             )
 
             LazyColumn(
@@ -613,6 +619,9 @@ fun VoiceQualityScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                item {
+                    MaqamAcousticWaveHero()
+                }
                 // 1. Choose Surah & Specific Ayah
                 item {
                     RoyalCard(borderColor = RoyalGold) {
@@ -948,6 +957,48 @@ fun VoiceQualityScreen(
                 },
                 onDismiss = { showSurahPicker = false }
             )
+        }
+    }
+}
+
+@Composable
+private fun MaqamAcousticWaveHero() {
+    val accentBlue = Color(0xFF7DD3FC)
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = ObsidianBlack.copy(alpha = 0.90f),
+        border = BorderStroke(1.2.dp, accentBlue.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Canvas(modifier = Modifier.size(width = 72.dp, height = 42.dp)) {
+                val bars = 12
+                val step = size.width / bars
+                for (i in 0 until bars) {
+                    val hNorm = 0.3f + 0.65f * kotlin.math.abs(sin(i * 0.72)).toFloat()
+                    val bh = size.height * hNorm
+                    val top = (size.height - bh) / 2f
+                    drawLine(
+                        brush = Brush.verticalGradient(listOf(accentBlue, BrightGold)),
+                        start = Offset(i * step + step * 0.5f, top),
+                        end = Offset(i * step + step * 0.5f, top + bh),
+                        strokeWidth = 4.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("مختبر التحكيم الصوتي والتجويد", color = BrightGold, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "تلاوة نقية بمرجعية القراء، وتحليل دقيق للتجويد والترتيل والمقامات.",
+                    color = SoftChampagne,
+                    fontSize = 11.5.sp
+                )
+            }
         }
     }
 }

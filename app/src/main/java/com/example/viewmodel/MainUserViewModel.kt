@@ -20,16 +20,12 @@ import com.example.model.SavedCategory
 import com.example.model.SavedItem
 import com.example.model.UserGender
 import com.example.model.UserProfile
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -42,8 +38,7 @@ sealed interface DataUiState<out T> {
 
 class MainUserViewModel(
     private val userRepository: UserRepository,
-    val soundEngine: SoundEngine,
-    private val currentUserId: String
+    val soundEngine: SoundEngine
 ) : ViewModel() {
 
     private companion object {
@@ -51,86 +46,44 @@ class MainUserViewModel(
         const val STOP_MS = 5000L
     }
 
-    private val _profileRetryTrigger = MutableStateFlow(0)
-    private val _localProfileFallback = MutableStateFlow<UserProfile?>(null)
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val profileState: StateFlow<DataUiState<UserProfile?>> = _profileRetryTrigger
-        .flatMapLatest {
-            userRepository.observeProfile(currentUserId)
-                .map<UserProfile?, DataUiState<UserProfile?>> { profile ->
-                    if (profile != null) {
-                        soundEngine.setGender(UserGender.fromRaw(profile.gender))
-                    }
-                    DataUiState.Success(profile)
-                }
-                .catch { error ->
-                    val fsError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (fsError == null && error is CancellationException) throw error
-                    val root = fsError ?: error
-                    Log.w(TAG, "Error observing profile", root)
-                    emit(DataUiState.Error(root.localizedMessage ?: "تعذّر تحميل بيانات الملف الشخصي"))
-                }
-        }
-        .combine(_localProfileFallback) { remoteState, fallback ->
-            if (fallback != null && (remoteState !is DataUiState.Success || remoteState.data == null)) {
-                DataUiState.Success(fallback)
-            } else {
-                remoteState
+    val profileState: StateFlow<DataUiState<UserProfile?>> = userRepository.observeProfile()
+        .map<UserProfile?, DataUiState<UserProfile?>> { profile ->
+            if (profile != null) {
+                soundEngine.setGender(UserGender.fromRaw(profile.gender))
             }
+            DataUiState.Success(profile)
+        }
+        .catch { error ->
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing local profile", error)
+            emit(DataUiState.Error(error.localizedMessage ?: "تعذّر تحميل بيانات الملف الشخصي"))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), DataUiState.Loading)
 
-    fun retryObserveProfile() {
-        _localProfileFallback.value = null
-        _profileRetryTrigger.value += 1
-    }
-
-    fun continueWithLocalOnboardingFallback() {
-        _localProfileFallback.value = UserProfile(
-            userId = currentUserId,
-            onboardingCompleted = false
-        )
-    }
-
-    val savedItemsState: StateFlow<DataUiState<List<SavedItem>>> = userRepository.observeSavedItems(currentUserId)
+    val savedItemsState: StateFlow<DataUiState<List<SavedItem>>> = userRepository.observeSavedItems()
         .map<List<SavedItem>, DataUiState<List<SavedItem>>> { DataUiState.Success(it) }
         .catch { error ->
-            val fsError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (fsError == null && error is CancellationException) throw error
-            val root = fsError ?: error
-            Log.w(TAG, "Error observing saved items", root)
-            emit(DataUiState.Error(root.localizedMessage ?: "تعذّر تحميل المحفوظات"))
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing saved items", error)
+            emit(DataUiState.Error(error.localizedMessage ?: "تعذّر تحميل المحفوظات"))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), DataUiState.Loading)
 
-    val quranBookmarksState: StateFlow<DataUiState<List<QuranBookmark>>> = userRepository.observeQuranBookmarks(currentUserId)
+    val quranBookmarksState: StateFlow<DataUiState<List<QuranBookmark>>> = userRepository.observeQuranBookmarks()
         .map<List<QuranBookmark>, DataUiState<List<QuranBookmark>>> { DataUiState.Success(it) }
         .catch { error ->
-            val fsError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (fsError == null && error is CancellationException) throw error
-            val root = fsError ?: error
-            Log.w(TAG, "Error observing bookmarks", root)
-            emit(DataUiState.Error(root.localizedMessage ?: "تعذّر تحميل علامات المصحف"))
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing bookmarks", error)
+            emit(DataUiState.Error(error.localizedMessage ?: "تعذّر تحميل علامات المصحف"))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), DataUiState.Loading)
 
-    val schedulesState: StateFlow<DataUiState<List<DailySchedule>>> = userRepository.observeDailySchedules(currentUserId)
+    val schedulesState: StateFlow<DataUiState<List<DailySchedule>>> = userRepository.observeDailySchedules()
         .map<List<DailySchedule>, DataUiState<List<DailySchedule>>> { DataUiState.Success(it) }
         .catch { error ->
-            val fsError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (fsError == null && error is CancellationException) throw error
-            val root = fsError ?: error
-            Log.w(TAG, "Error observing schedules", root)
-            emit(DataUiState.Error(root.localizedMessage ?: "تعذّر تحميل الجداول"))
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing schedules", error)
+            emit(DataUiState.Error(error.localizedMessage ?: "تعذّر تحميل الجداول"))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), DataUiState.Loading)
 
@@ -166,14 +119,13 @@ class MainUserViewModel(
         city: CityLocation,
         notifyPrayer: Boolean,
         notifyDailyInfo: Boolean,
-        notifyDhikr: Boolean,
-        ambientSoundEnabled: Boolean
+        notifyDhikr: Boolean
     ) {
         viewModelScope.launch {
             val current = (profileState.value as? DataUiState.Success)?.data
-            val profile = (current ?: UserProfile(userId = currentUserId)).copy(
-                userId = currentUserId,
-                displayName = displayName.trim().ifEmpty { "مستخدم كريم" },
+            val profile = (current ?: UserProfile()).copy(
+                id = "local_user",
+                displayName = displayName.trim().ifEmpty { "مسلم كريم" },
                 gender = gender.name,
                 locationCity = city.cityAr,
                 locationCountry = city.countryAr,
@@ -182,43 +134,32 @@ class MainUserViewModel(
                 notifyPrayer = notifyPrayer,
                 notifyDailyInfo = notifyDailyInfo,
                 notifyDhikr = notifyDhikr,
-                ambientSoundEnabled = ambientSoundEnabled,
+                ambientSoundEnabled = false,
                 onboardingCompleted = true
             )
             soundEngine.setGender(gender)
-            soundEngine.toggleAmbientNatureSound(ambientSoundEnabled)
-            _localProfileFallback.value = profile
 
-            val res = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
-                userRepository.saveOrUpdateProfile(profile)
-            }
-            if (res == null) {
-                _statusFeedback.value = "تم الدخول بالإعدادات المحلية (جارٍ المزامنة السحابية لاحقاً)."
-            } else if (res.isSuccess) {
-                _statusFeedback.value = "تم حفظ بياناتك وإعداداتك بنجاح."
+            val res = userRepository.saveOrUpdateProfile(profile)
+            _statusFeedback.value = if (res.isSuccess) {
+                "تم حفظ بياناتك وإعداداتك بنجاح."
             } else {
-                _statusFeedback.value = res.exceptionOrNull()?.localizedMessage ?: "تم الحفظ محلياً، تعذّرت المزامنة السحابية."
+                res.exceptionOrNull()?.localizedMessage ?: "تعذّر حفظ الإعدادات."
             }
         }
     }
 
     fun updateProfileSettings(transform: (UserProfile) -> UserProfile) {
         viewModelScope.launch {
-            val current = (profileState.value as? DataUiState.Success)?.data ?: UserProfile(userId = currentUserId, onboardingCompleted = true)
-            val updated = transform(current).copy(userId = currentUserId)
+            val current = (profileState.value as? DataUiState.Success)?.data
+                ?: UserProfile(onboardingCompleted = true)
+            val updated = transform(current).copy(id = "local_user", ambientSoundEnabled = false)
             soundEngine.setGender(UserGender.fromRaw(updated.gender))
-            soundEngine.toggleAmbientNatureSound(updated.ambientSoundEnabled)
-            _localProfileFallback.value = updated
 
-            val res = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
-                userRepository.saveOrUpdateProfile(updated)
-            }
-            if (res == null) {
-                _statusFeedback.value = "تم تطبيق الإعدادات محلياً."
-            } else if (res.isSuccess) {
-                _statusFeedback.value = "تم تحديث الإعدادات."
+            val res = userRepository.saveOrUpdateProfile(updated)
+            _statusFeedback.value = if (res.isSuccess) {
+                "تم تحديث الإعدادات."
             } else {
-                _statusFeedback.value = res.exceptionOrNull()?.localizedMessage ?: "تعذّرت المزامنة السحابية."
+                res.exceptionOrNull()?.localizedMessage ?: "تعذّر تحديث الإعدادات."
             }
         }
     }
@@ -347,7 +288,7 @@ class MainUserViewModel(
         viewModelScope.launch {
             val res = userRepository.saveDailySchedule(dateKey, summary, tasks)
             _statusFeedback.value = if (res.isSuccess) {
-                "تم حفظ جدولك اليومي ومزامنته."
+                "تم حفظ جدولك اليومي بنجاح."
             } else {
                 "تعذّر حفظ الجدول."
             }

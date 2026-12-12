@@ -27,13 +27,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -49,7 +48,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,18 +56,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.IslamicStaticCatalog
 import com.example.model.CityLocation
 import com.example.model.QuranFontStyle
 import com.example.model.UserGender
 import com.example.model.UserProfile
-import com.example.ui.auth.signOutUser
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
-import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSandText
 import com.example.ui.theme.ObsidianBlack
@@ -83,15 +78,10 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     profile: UserProfile?,
-    isAmbientPlaying: Boolean,
-    onToggleAmbient: () -> Unit,
     onSaveProfile: (UserProfile) -> Unit,
-    onSignedOut: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var displayName by remember(profile) { mutableStateOf(profile?.displayName ?: "") }
     var gender by remember(profile) { mutableStateOf(UserGender.fromRaw(profile?.gender)) }
@@ -110,7 +100,6 @@ fun SettingsScreen(
     var notifyPrayer by remember(profile) { mutableStateOf(profile?.notifyPrayer ?: true) }
     var notifyDailyInfo by remember(profile) { mutableStateOf(profile?.notifyDailyInfo ?: true) }
     var notifyDhikr by remember(profile) { mutableStateOf(profile?.notifyDhikr ?: true) }
-    var ambientEnabled by remember(profile) { mutableStateOf(profile?.ambientSoundEnabled ?: true) }
     var reciterId by remember(profile) { mutableStateOf(profile?.preferredReciterId ?: "minshawi") }
     var adhanId by remember(profile) { mutableStateOf(profile?.preferredAdhanVoiceId ?: "makkah") }
     var fontStyle by remember(profile) { mutableStateOf(QuranFontStyle.fromRaw(profile?.quranFontStyle)) }
@@ -158,10 +147,10 @@ fun SettingsScreen(
         NatureBackdrop(drawableRes = R.drawable.img_nature_dawn_sky)
 
         Column(modifier = Modifier.fillMaxSize()) {
-            RoyalSectionTopBar(
+            DistinctSectionTopBar(
                 title = "إعدادات النبراوي",
-                isAmbientPlaying = isAmbientPlaying,
-                onToggleAmbient = onToggleAmbient,
+                subtitle = "الهوية والقراءة والمواقيت",
+                accentColor = BrightGold,
                 onBack = onBack
             )
 
@@ -359,9 +348,9 @@ fun SettingsScreen(
                     }
                 }
 
-                // Notifications & Ambient Sound
+                // Notifications
                 RoyalCard {
-                    Text("الإشعارات والصوت البيئي", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                    Text("تفضيلات التنبيهات", style = MaterialTheme.typography.titleMedium, color = BrightGold)
                     ConsentSwitchRow(
                         title = "تنبيهات الصلوات (قوم صلي)",
                         subtitle = "تنبيه عند دخول كل وقت صلاة",
@@ -385,13 +374,6 @@ fun SettingsScreen(
                         checked = notifyDhikr,
                         onCheckedChange = { notifyDhikr = it }
                     )
-                    ConsentSwitchRow(
-                        title = "صوت الطبيعة الهادئ عند الدخول",
-                        subtitle = "مياه جارية ومطر وعصافير",
-                        checked = ambientEnabled,
-                        onCheckedChange = { ambientEnabled = it },
-                        icon = Icons.Filled.VolumeUp
-                    )
                 }
 
                 Royal3DButton(
@@ -411,7 +393,7 @@ fun SettingsScreen(
                                 notifyPrayer = notifyPrayer,
                                 notifyDailyInfo = notifyDailyInfo,
                                 notifyDhikr = notifyDhikr,
-                                ambientSoundEnabled = ambientEnabled,
+                                ambientSoundEnabled = false,
                                 preferredReciterId = reciterId,
                                 preferredAdhanVoiceId = adhanId,
                                 quranFontStyle = fontStyle.name,
@@ -424,17 +406,6 @@ fun SettingsScreen(
                 )
 
                 FixedDuaFooterCard()
-
-                Royal3DButton(
-                    text = "تسجيل الخروج من الحساب",
-                    icon = Icons.AutoMirrored.Filled.Logout,
-                    goldPrimary = false,
-                    testTag = "settings_signout_button",
-                    onClick = {
-                        signOutUser(credentialManager, scope, onSignedOut)
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
                 Spacer(modifier = Modifier.height(14.dp))
             }
         }

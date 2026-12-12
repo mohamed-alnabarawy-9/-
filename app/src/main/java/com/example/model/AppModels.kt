@@ -1,10 +1,7 @@
 package com.example.model
 
-import androidx.annotation.Keep
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
+import androidx.room.Entity
+import androidx.room.PrimaryKey
 
 enum class UserGender(val labelAr: String) {
     MALE("ذكر"),
@@ -55,11 +52,9 @@ enum class QuranFontStyle(val labelAr: String) {
     }
 }
 
-@Keep
-@IgnoreExtraProperties
+@Entity(tableName = "user_profile")
 data class UserProfile(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    @PrimaryKey val id: String = "local_user",
     val displayName: String = "",
     val gender: String = UserGender.MALE.name,
     val locationCity: String = "مكة المكرمة",
@@ -69,54 +64,48 @@ data class UserProfile(
     val notifyPrayer: Boolean = true,
     val notifyDailyInfo: Boolean = true,
     val notifyDhikr: Boolean = true,
-    val ambientSoundEnabled: Boolean = true,
+    val ambientSoundEnabled: Boolean = false,
     val preferredReciterId: String = "minshawi",
     val preferredAdhanVoiceId: String = "makkah",
     val quranFontStyle: String = QuranFontStyle.AMIRI.name,
     val quranFontSizeSp: Long = 22L,
     val onboardingCompleted: Boolean = false,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
-@Keep
-@IgnoreExtraProperties
+@Entity(tableName = "saved_items")
 data class SavedItem(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    @PrimaryKey val id: String = "",
     val category: String = SavedCategory.DAILY_INFO.name,
     val title: String = "",
     val content: String = "",
     val reference: String = "",
     val highlightColor: String = HighlightColor.GOLD.name,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
-@Keep
-@IgnoreExtraProperties
+@Entity(tableName = "quran_bookmarks")
 data class QuranBookmark(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    @PrimaryKey val id: String = "",
     val surahNumber: Long = 1L,
     val ayahNumber: Long = 1L,
     val surahName: String = "",
     val ayahText: String = "",
     val highlightColor: String = HighlightColor.BLUE.name,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
-@Keep
-@IgnoreExtraProperties
+@Entity(tableName = "daily_schedules")
 data class DailySchedule(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    @PrimaryKey val id: String = "",
     val dateKey: String = "",
     val summary: String = "",
     val tasks: List<String> = emptyList(),
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
 data class CityLocation(
@@ -200,12 +189,20 @@ data class HadithCategory(
     val subtitleAr: String
 )
 
+enum class VisualTafsirMode(val labelAr: String) {
+    FULL_SURAH("تفسير مرئي للسورة كاملة"),
+    SPECIFIC_AYAH("تفسير مرئي لآية معينة")
+}
+
 data class VisualTafsirScene(
     val sceneIndex: Int,
     val ayahRange: String,
     val ayahArabicText: String,
     val sceneTitle: String,
     val backdropMood: String,
+    val visualMotif: String = "CREATION_COSMOS",
+    val durationSeconds: Int = 12,
+    val narrationScript: String = "",
     val prophetLightSymbolism: String,
     val elementLabels: List<String>,
     val characterDialogues: List<DialogueBubble>,
