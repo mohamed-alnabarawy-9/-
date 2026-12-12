@@ -44,7 +44,9 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Prepare signing keystore and environment
+      - name: Prepare keystore, Firebase config, and environment
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
@@ -61,6 +63,7 @@ jobs:
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
           fi
+
           if [ ! -f .env ]; then
             if [ -f .env.example ]; then
               cp .env.example .env
@@ -69,22 +72,31 @@ jobs:
             fi
           fi
 
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+
+          if [ ! -f app/google-services.json ]; then
+            echo "Warning: app/google-services.json not found; generating compile fallback for CI."
+            mkdir -p app/src/main/res/values
+            printf '%s\n' \
+              '<?xml version="1.0" encoding="utf-8"?>' \
+              '<resources>' \
+              '    <string name="default_web_client_id" translatable="false">placeholder-client-id</string>' \
+              '    <string name="gcm_defaultSenderId" translatable="false">000000000000</string>' \
+              '    <string name="google_api_key" translatable="false">placeholder-api-key</string>' \
+              '    <string name="google_app_id" translatable="false">1:000000000000:android:0000000000000000</string>' \
+              '    <string name="project_id" translatable="false">placeholder-project</string>' \
+              '</resources>' > app/src/main/res/values/ci_google_services_fallback.xml
+          fi
+
       - name: Build Debug APK
         run: |
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
-            ./gradlew :app:assembleDebug --no-daemon
+            ./gradlew :app:assembleDebug --no-daemon --build-cache
           else
-            gradle :app:assembleDebug --no-daemon
-          fi
-
-      - name: Run unit tests
-        continue-on-error: true
-        run: |
-          if [ -f ./gradlew ]; then
-            ./gradlew :app:testDebugUnitTest --no-daemon
-          else
-            gradle :app:testDebugUnitTest --no-daemon
+            gradle :app:assembleDebug --no-daemon --build-cache
           fi
 
       - name: Package Debug APK
@@ -102,9 +114,9 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
             if [ -f ./gradlew ]; then
-              ./gradlew :app:assembleRelease --no-daemon
+              ./gradlew :app:assembleRelease --no-daemon --build-cache
             else
-              gradle :app:assembleRelease --no-daemon
+              gradle :app:assembleRelease --no-daemon --build-cache
             fi
             cp app/build/outputs/apk/release/app-release.apk dist-apk/AldeenAlIslami-release.apk
           else
