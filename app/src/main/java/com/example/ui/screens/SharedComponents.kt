@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,12 +12,16 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,7 +49,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -62,16 +71,22 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.IslamicStaticCatalog
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
@@ -782,5 +797,415 @@ fun FixedDuaFooterCard(modifier: Modifier = Modifier) {
                 lineHeight = 23.sp
             )
         )
+    }
+}
+
+@Composable
+fun ZoomableIllustrationCard(
+    @DrawableRes drawableRes: Int,
+    title: String,
+    caption: String,
+    accentColor: Color = BrightGold,
+    modifier: Modifier = Modifier
+) {
+    var showZoomDialog by remember { mutableStateOf(false) }
+
+    RoyalCard(
+        modifier = modifier,
+        borderColor = accentColor.copy(alpha = 0.85f),
+        containerColor = EmeraldBannerBg.copy(alpha = 0.94f),
+        contentPadding = PaddingValues(12.dp)
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isWide = maxWidth >= 560.dp
+            if (isWide) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IllustrationThumbnailBox(
+                        drawableRes = drawableRes,
+                        title = title,
+                        accentColor = accentColor,
+                        onClick = { showZoomDialog = true },
+                        modifier = Modifier
+                            .weight(0.95f)
+                            .height(176.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1.25f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = AmiriFontFamily,
+                                color = accentColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            )
+                        )
+                        Text(
+                            text = caption,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                color = SoftChampagne,
+                                fontSize = 13.5.sp,
+                                lineHeight = 21.sp
+                            )
+                        )
+                        Text(
+                            text = "اضغط على الصورة للتكبير والتأمل",
+                            color = BrightGold.copy(alpha = 0.85f),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IllustrationThumbnailBox(
+                        drawableRes = drawableRes,
+                        title = title,
+                        accentColor = accentColor,
+                        onClick = { showZoomDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(168.dp)
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = AmiriFontFamily,
+                            color = accentColor,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp
+                        )
+                    )
+                    Text(
+                        text = caption,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = SoftChampagne,
+                            fontSize = 13.sp,
+                            lineHeight = 20.sp
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    if (showZoomDialog) {
+        var scale by remember { mutableFloatStateOf(1f) }
+        var offsetX by remember { mutableFloatStateOf(0f) }
+        var offsetY by remember { mutableFloatStateOf(0f) }
+
+        Dialog(
+            onDismissRequest = { showZoomDialog = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.94f))
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                Image(
+                    painter = painterResource(id = drawableRes),
+                    contentDescription = title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                                scale = nextScale
+                                if (nextScale > 1f) {
+                                    offsetX = (offsetX + pan.x).coerceIn(-600f, 600f)
+                                    offsetY = (offsetY + pan.y).coerceIn(-600f, 600f)
+                                } else {
+                                    offsetX = 0f
+                                    offsetY = 0f
+                                }
+                            }
+                        }
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offsetX
+                            translationY = offsetY
+                        }
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = EmeraldDeep.copy(alpha = 0.9f),
+                    border = BorderStroke(1.dp, RoyalGold),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = "$title • اسحب بإصبعين للتكبير والتصغير",
+                        color = SoftChampagne,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = { showZoomDialog = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(EmeraldDeep.copy(alpha = 0.9f))
+                        .border(1.2.dp, BrightGold, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "إغلاق التكبير",
+                        tint = BrightGold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IllustrationThumbnailBox(
+    @DrawableRes drawableRes: Int,
+    title: String,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Image(
+            painter = painterResource(id = drawableRes),
+            contentDescription = title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = EmeraldDeep.copy(alpha = 0.82f),
+            border = BorderStroke(0.9.dp, accentColor.copy(alpha = 0.8f)),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(8.dp)
+        ) {
+            Text(
+                text = "تكبير 🔍",
+                color = BrightGold,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SynchronizedSpeechCard(
+    title: String,
+    textToSpeak: String,
+    soundEngine: com.example.data.SoundEngine,
+    gender: com.example.model.UserGender = com.example.model.UserGender.MALE,
+    modifier: Modifier = Modifier
+) {
+    val spokenText by soundEngine.spokenText.collectAsStateWithLifecycle()
+    val spokenRange by soundEngine.spokenRange.collectAsStateWithLifecycle()
+    val isSpeaking by soundEngine.isSpeaking.collectAsStateWithLifecycle()
+    val isSpeechPaused by soundEngine.isSpeechPaused.collectAsStateWithLifecycle()
+    val speechRate by soundEngine.speechRate.collectAsStateWithLifecycle()
+    val voices by soundEngine.availableArabicVoices.collectAsStateWithLifecycle()
+    val selectedVoice by soundEngine.selectedVoiceName.collectAsStateWithLifecycle()
+
+    val cleanTarget = remember(textToSpeak) {
+        textToSpeak.replace(Regex("[*_#`]"), " ").replace(Regex("\\s+"), " ").trim()
+    }
+    val isThisTextActive = (isSpeaking || isSpeechPaused) && spokenText == cleanTarget && cleanTarget.isNotEmpty()
+
+    val annotated = remember(cleanTarget, spokenRange, isThisTextActive) {
+        buildAnnotatedString {
+            append(cleanTarget)
+            val range = if (isThisTextActive) spokenRange else null
+            if (range != null && !range.isEmpty() && range.first >= 0 && range.last < cleanTarget.length) {
+                addStyle(
+                    style = SpanStyle(
+                        background = RoyalGold.copy(alpha = 0.34f),
+                        color = GoldHighlight,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    start = range.first,
+                    end = (range.last + 1).coerceAtMost(cleanTarget.length)
+                )
+            }
+        }
+    }
+
+    RoyalCard(
+        modifier = modifier,
+        borderColor = BrightGold.copy(alpha = 0.85f),
+        containerColor = EmeraldCardElevated.copy(alpha = 0.94f),
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(
+                color = BrightGold,
+                fontWeight = FontWeight.Bold
+            )
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = annotated,
+            color = IvoryText,
+            fontSize = 15.sp,
+            lineHeight = 25.sp
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Royal3DButton(
+                text = when {
+                    isThisTextActive && isSpeaking -> "إيقاف مؤقت"
+                    isThisTextActive && isSpeechPaused -> "استئناف"
+                    else -> "تشغيل الصوت"
+                },
+                goldPrimary = true,
+                onClick = {
+                    when {
+                        isThisTextActive && isSpeaking -> soundEngine.pauseSpeaking()
+                        isThisTextActive && isSpeechPaused -> soundEngine.resumeSpeaking()
+                        else -> soundEngine.speakArabic(cleanTarget, gender)
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            )
+            if (isThisTextActive) {
+                Royal3DButton(
+                    text = "إيقاف",
+                    goldPrimary = false,
+                    onClick = { soundEngine.stopSpeaking() },
+                    modifier = Modifier.weight(0.55f)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(0.8f to "بطيء 0.8x", 0.95f to "طبيعي 1x", 1.2f to "سريع 1.2x").forEach { (rate, label) ->
+                val active = kotlin.math.abs(speechRate - rate) < 0.08f
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (active) RoyalGold else EmeraldDeep,
+                    border = BorderStroke(1.dp, RoyalGold),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clickable { soundEngine.setSpeechRate(rate) }
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                        Text(
+                            text = label,
+                            color = if (active) EmeraldDarkText else SoftChampagne,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        if (voices.size > 1) {
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                voices.take(3).forEachIndexed { idx, voiceName ->
+                    val chosen = selectedVoice == voiceName
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (chosen) RoyalGold.copy(alpha = 0.25f) else EmeraldDeep,
+                        border = BorderStroke(1.dp, if (chosen) BrightGold else DeepBronzeGold),
+                        modifier = Modifier.clickable { soundEngine.selectArabicVoice(voiceName) }
+                    ) {
+                        Text(
+                            text = "نبرة عربية ${idx + 1}",
+                            color = if (chosen) BrightGold else SoftChampagne,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun rememberVoiceInputLauncher(
+    onResult: (String) -> Unit,
+    onUnavailable: (String) -> Unit
+): () -> Unit {
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotEmpty()) {
+                onResult(spoken)
+            }
+        }
+    }
+
+    return remember(launcher) {
+        {
+            val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
+                putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "تحدث الآن بالعربية")
+            }
+            try {
+                launcher.launch(intent)
+            } catch (_: android.content.ActivityNotFoundException) {
+                onUnavailable("التعرف الصوتي غير متوفر على هذا الجهاز، يمكنك الكتابة مباشرة.")
+            } catch (_: Exception) {
+                onUnavailable("تعذر فتح الميكروفون الصوتي على هذا الجهاز، يمكنك الكتابة مباشرة.")
+            }
+        }
     }
 }

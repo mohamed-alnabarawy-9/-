@@ -1,25 +1,33 @@
 package com.example.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.auth.AuthOperationResult
+import com.example.auth.GoogleAuthManager
+import com.example.auth.GoogleUserSession
 import com.example.data.IslamicStaticCatalog
 import com.example.data.PrayerTimeCalculator
 import com.example.data.QuranNetworkRepository
 import com.example.data.SoundEngine
 import com.example.data.UserRepository
+import com.example.model.AdhanVoiceInfo
 import com.example.model.CityLocation
 import com.example.model.DailySchedule
 import com.example.model.HighlightColor
+import com.example.model.PrayerCalcMethod
 import com.example.model.PrayerTimeEntry
 import com.example.model.QuranAyah
 import com.example.model.QuranBookmark
 import com.example.model.QuranFontStyle
+import com.example.model.QuranReadMode
 import com.example.model.ReciterInfo
 import com.example.model.SavedCategory
 import com.example.model.SavedItem
 import com.example.model.UserGender
 import com.example.model.UserProfile
+import com.example.notifications.PrayerReminderScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -105,6 +113,19 @@ class MainUserViewModel(
     private val _showPrayerWakeAlert = MutableStateFlow<PrayerTimeEntry?>(null)
     val showPrayerWakeAlert: StateFlow<PrayerTimeEntry?> = _showPrayerWakeAlert.asStateFlow()
 
+    // Optional Google Auth states
+    private val _googleSession = MutableStateFlow<GoogleUserSession?>(GoogleAuthManager.currentSessionOrNull())
+    val googleSession: StateFlow<GoogleUserSession?> = _googleSession.asStateFlow()
+
+    private val _isAuthBusy = MutableStateFlow(false)
+    val isAuthBusy: StateFlow<Boolean> = _isAuthBusy.asStateFlow()
+
+    private val _authNotice = MutableStateFlow<String?>(null)
+    val authNotice: StateFlow<String?> = _authNotice.asStateFlow()
+
+    val downloadedAdhanIds: StateFlow<Set<String>> = soundEngine.downloadedAdhanIds
+    val downloadingAdhanId: StateFlow<String?> = soundEngine.downloadingAdhanId
+
     init {
         loadSurah(1)
     }
@@ -113,16 +134,120 @@ class MainUserViewModel(
         _statusFeedback.value = null
     }
 
+    fun clearAuthNotice() {
+        _authNotice.value = null
+    }
+
+    fun attemptSilentGoogleSignIn(context: Context) {
+        viewModelScope.launch {
+            val session = GoogleAuthManager.attemptSilentAutoSignIn(context)
+            if (session != null) {
+                _googleSession.value = session
+                val cur = (profileState.value as? DataUiState.Success)?.data
+                if (cur != null && (cur.signedInEmail != session.email || cur.signedInName != session.displayName)) {
+                    userRepository.saveOrUpdateProfile(
+                        cur.copy(signedInEmail = session.email, signedInName = session.displayName)
+                    )
+                }
+            }
+        }
+    }
+
+    fun signInWithGoogle(context: Context) {
+        if (_isAuthBusy.value) return
+        _authNotice.value = null
+        _isAuthBusy.value = true
+        viewModelScope.launch {
+            try {
+                when (val result = GoogleAuthManager.signInWithGoogleInteractive(context)) {
+                    is AuthOperationResult.Success -> {
+                        _googleSession.value = result.session
+                        val cur = (profileState.value as? DataUiState.Success)?.data ?: UserProfile()
+                        val updatedName = if (cur.displayName.isBlank() || cur.displayName == "مسلم كريم") {
+                            result.session.displayName
+                        } else cur.displayName
+                        userRepository.saveOrUpdateProfile(
+                            cur.copy(
+                                displayName = updatedName,
+                                signedInEmail = result.session.email,
+                                signedInName = result.session.displayName
+                            )
+                        )
+                        _statusFeedback.value = "تم تسجيل الدخول بحساب ${result.session.email} بنجاح."
+                    }
+                    AuthOperationResult.Cancelled -> {
+                        _authNotice.value = "تم إلغاء تسجيل الدخول، ويمكنك مواصلة استخدام التطبيق كاملاً كالمعتاد."
+                    }
+                    is AuthOperationResult.Error -> {
+                        _authNotice.value = result.messageAr
+                    }
+                }
+            } finally {
+                _isAuthBusy.value = false
+            }
+        }
+    }
+
+    fun switchGoogleAccount(context: Context) {
+        if (_isAuthBusy.value) return
+        _authNotice.value = null
+        _isAuthBusy.value = true
+        viewModelScope.launch {
+            try {
+                when (val result = GoogleAuthManager.switchGoogleAccount(context)) {
+                    is AuthOperationResult.Success -> {
+                        _googleSession.value = result.session
+                        updateProfileSettings {
+                            it.copy(
+                                signedInEmail = result.session.email,
+                                signedInName = result.session.displayName
+                            )
+                        }
+                        _statusFeedback.value = "تم تبديل الحساب إلى ${result.session.email}."
+                    }
+                    AuthOperationResult.Cancelled -> {
+                        _authNotice.value = "تم إلغاء تبديل الحساب."
+                    }
+                    is AuthOperationResult.Error -> {
+                        _authNotice.value = result.messageAr
+                    }
+                }
+            } finally {
+                _isAuthBusy.value = false
+            }
+        }
+    }
+
+    fun signOutGoogle(context: Context) {
+        if (_isAuthBusy.value) return
+        _isAuthBusy.value = true
+        viewModelScope.launch {
+            try {
+                GoogleAuthManager.signOut(context)
+                _googleSession.value = null
+                val cur = (profileState.value as? DataUiState.Success)?.data
+                if (cur != null) {
+                    userRepository.saveOrUpdateProfile(cur.copy(signedInEmail = "", signedInName = ""))
+                }
+                _statusFeedback.value = "تم تسجيل الخروج مع بقاء كافة بياناتك محفوظة محلياً."
+            } finally {
+                _isAuthBusy.value = false
+            }
+        }
+    }
+
     fun saveOnboardingAndProfile(
         displayName: String,
         gender: UserGender,
         city: CityLocation,
         notifyPrayer: Boolean,
         notifyDailyInfo: Boolean,
-        notifyDhikr: Boolean
+        notifyDhikr: Boolean,
+        contextForAlarms: Context? = null
     ) {
         viewModelScope.launch {
             val current = (profileState.value as? DataUiState.Success)?.data
+            val tzId = city.timeZoneId.ifBlank { current?.locationTimeZoneId ?: "Africa/Cairo" }
             val profile = (current ?: UserProfile()).copy(
                 id = "local_user",
                 displayName = displayName.trim().ifEmpty { "مسلم كريم" },
@@ -131,6 +256,7 @@ class MainUserViewModel(
                 locationCountry = city.countryAr,
                 latitude = city.lat,
                 longitude = city.lon,
+                locationTimeZoneId = tzId,
                 notifyPrayer = notifyPrayer,
                 notifyDailyInfo = notifyDailyInfo,
                 notifyDhikr = notifyDhikr,
@@ -140,6 +266,9 @@ class MainUserViewModel(
             soundEngine.setGender(gender)
 
             val res = userRepository.saveOrUpdateProfile(profile)
+            if (res.isSuccess && contextForAlarms != null) {
+                PrayerReminderScheduler.syncScheduleForProfile(contextForAlarms, profile)
+            }
             _statusFeedback.value = if (res.isSuccess) {
                 "تم حفظ بياناتك وإعداداتك بنجاح."
             } else {
@@ -148,7 +277,10 @@ class MainUserViewModel(
         }
     }
 
-    fun updateProfileSettings(transform: (UserProfile) -> UserProfile) {
+    fun updateProfileSettings(
+        contextForAlarms: Context? = null,
+        transform: (UserProfile) -> UserProfile
+    ) {
         viewModelScope.launch {
             val current = (profileState.value as? DataUiState.Success)?.data
                 ?: UserProfile(onboardingCompleted = true)
@@ -156,6 +288,9 @@ class MainUserViewModel(
             soundEngine.setGender(UserGender.fromRaw(updated.gender))
 
             val res = userRepository.saveOrUpdateProfile(updated)
+            if (res.isSuccess && contextForAlarms != null) {
+                PrayerReminderScheduler.syncScheduleForProfile(contextForAlarms, updated)
+            }
             _statusFeedback.value = if (res.isSuccess) {
                 "تم تحديث الإعدادات."
             } else {
@@ -175,12 +310,18 @@ class MainUserViewModel(
         }
     }
 
-    fun updateQuranDisplayPrefs(fontStyle: QuranFontStyle? = null, fontSizeSp: Int? = null, reciterId: String? = null) {
+    fun updateQuranDisplayPrefs(
+        fontStyle: QuranFontStyle? = null,
+        fontSizeSp: Int? = null,
+        reciterId: String? = null,
+        readMode: QuranReadMode? = null
+    ) {
         updateProfileSettings { cur ->
             cur.copy(
                 quranFontStyle = fontStyle?.name ?: cur.quranFontStyle,
                 quranFontSizeSp = fontSizeSp?.toLong()?.coerceIn(14L, 38L) ?: cur.quranFontSizeSp,
-                preferredReciterId = reciterId ?: cur.preferredReciterId
+                preferredReciterId = reciterId ?: cur.preferredReciterId,
+                quranReadMode = readMode?.name ?: cur.quranReadMode
             )
         }
     }
@@ -248,12 +389,34 @@ class MainUserViewModel(
         val url = IslamicStaticCatalog.buildAyahAudioUrl(reciter, ayah.surahNumber, ayah.ayahNumber)
         soundEngine.playAudioUrl(
             url = url,
-            onComplete = {
-                _playingAyahKey.value = null
-            },
+            onComplete = { _playingAyahKey.value = null },
             onErrorFallback = {
                 _playingAyahKey.value = null
                 soundEngine.speakArabic(ayah.text)
+            }
+        )
+    }
+
+    fun playAyahRange(startAyahNumber: Int, endAyahNumber: Int, reciter: ReciterInfo) {
+        val minA = minOf(startAyahNumber, endAyahNumber)
+        val maxA = maxOf(startAyahNumber, endAyahNumber)
+        val subset = _surahAyahs.value.filter { it.ayahNumber in minA..maxA }
+        if (subset.isEmpty()) return
+        val urls = subset.map { IslamicStaticCatalog.buildAyahAudioUrl(reciter, it.surahNumber, it.ayahNumber) }
+        val first = subset.first()
+        _playingAyahKey.value = "${first.surahNumber}:${first.ayahNumber}"
+        soundEngine.playContinuousUrls(
+            urls = urls,
+            startIndex = 0,
+            onTrackStarted = { activeIdx ->
+                subset.getOrNull(activeIdx)?.let { active ->
+                    _playingAyahKey.value = "${active.surahNumber}:${active.ayahNumber}"
+                }
+            },
+            onQueueFinished = { _playingAyahKey.value = null },
+            onErrorFallback = { failedIdx ->
+                _playingAyahKey.value = null
+                subset.getOrNull(failedIdx)?.let { soundEngine.speakArabic(it.text) }
             }
         )
     }
@@ -291,6 +454,22 @@ class MainUserViewModel(
         soundEngine.stopAudioStream()
         soundEngine.stopSpeaking()
         _playingAyahKey.value = null
+    }
+
+    fun downloadAdhanOffline(voice: AdhanVoiceInfo) {
+        viewModelScope.launch {
+            val res = soundEngine.downloadAdhanOffline(voice.id, voice.streamUrl)
+            _statusFeedback.value = if (res.isSuccess) {
+                "تم تحميل صوت (${voice.nameAr}) للعمل بدون إنترنت."
+            } else {
+                "تعذّر تحميل الصوت، تحقق من اتصال الإنترنت ثم أعد المحاولة."
+            }
+        }
+    }
+
+    fun deleteOfflineAdhan(voiceId: String) {
+        soundEngine.deleteOfflineAdhan(voiceId)
+        _statusFeedback.value = "تم حذف ملف الأذان المحلّي."
     }
 
     fun saveItemToVault(
@@ -342,9 +521,18 @@ class MainUserViewModel(
     }
 
     fun computePrayersForProfile(profile: UserProfile?): List<PrayerTimeEntry> {
-        val lat = profile?.latitude ?: 21.4225
-        val lon = profile?.longitude ?: 39.8262
-        return PrayerTimeCalculator.calculateDailyPrayers(lat, lon)
+        val lat = profile?.latitude ?: 30.0444
+        val lon = profile?.longitude ?: 31.2357
+        val method = PrayerCalcMethod.fromRaw(profile?.prayerCalcMethod)
+        val offsets = PrayerTimeCalculator.parseOffsetsCsv(profile?.prayerOffsetsCsv)
+        val tzId = profile?.locationTimeZoneId?.takeIf { it.isNotBlank() } ?: "Africa/Cairo"
+        return PrayerTimeCalculator.calculateDailyPrayers(
+            latitude = lat,
+            longitude = lon,
+            method = method,
+            manualOffsets = offsets,
+            timeZoneId = tzId
+        )
     }
 
     fun triggerPrayerAlertPreview(prayer: PrayerTimeEntry, voiceUrl: String) {
@@ -352,7 +540,7 @@ class MainUserViewModel(
         soundEngine.playAudioUrl(
             url = voiceUrl,
             onErrorFallback = {
-                soundEngine.speakArabic("حي على الصلاة، حي على الفلاح، قوم صلي ${prayer.nameAr} بارك الله فيك")
+                soundEngine.speakArabic("حي على الصلاة، حي على الفلاح، حان موعد ${prayer.nameAr} بارك الله فيك")
             }
         )
     }

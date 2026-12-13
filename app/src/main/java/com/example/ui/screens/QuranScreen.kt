@@ -63,6 +63,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +94,7 @@ import com.example.model.HighlightColor
 import com.example.model.QuranAyah
 import com.example.model.QuranBookmark
 import com.example.model.QuranFontStyle
+import com.example.model.QuranReadMode
 import com.example.model.ReciterInfo
 import com.example.model.UserProfile
 import com.example.ui.theme.AmiriFontFamily
@@ -181,9 +183,10 @@ fun QuranScreen(
     audioProgress: Float = 0f,
     isAudioStreaming: Boolean = false,
     onSelectSurah: (Int) -> Unit,
-    onUpdateDisplayPrefs: (QuranFontStyle?, Int?, String?) -> Unit,
+    onUpdateDisplayPrefs: (QuranFontStyle?, Int?, String?, QuranReadMode?) -> Unit,
     onBookmarkAyah: (QuranAyah, HighlightColor) -> Unit,
     onPlayAyah: (QuranAyah, ReciterInfo, Boolean) -> Unit,
+    onPlayAyahRange: (Int, Int, ReciterInfo) -> Unit,
     onStartFullSurah: (ReciterInfo, Int) -> Unit,
     onRestartSurahFromAyah: (ReciterInfo, Int) -> Unit,
     onPauseAudio: () -> Unit,
@@ -205,10 +208,15 @@ fun QuranScreen(
     val fontStyle = remember(profile?.quranFontStyle) {
         QuranFontStyle.fromRaw(profile?.quranFontStyle)
     }
-    val fontSizeSp = (profile?.quranFontSizeSp ?: 22L).toInt().coerceIn(16, 36)
+    val readMode = remember(profile?.quranReadMode) {
+        QuranReadMode.fromRaw(profile?.quranReadMode)
+    }
+    val fontSizeSp = if (readMode == QuranReadMode.ORIGINAL_MUSHAF_PAGE) 20 else (profile?.quranFontSizeSp ?: 22L).toInt().coerceIn(16, 36)
 
+    // Authentic Mushaf page grouping by ayah.page (fall back safely if empty)
     val pages = remember(ayahs) {
-        if (ayahs.isEmpty()) emptyList() else ayahs.chunked(7)
+        if (ayahs.isEmpty()) emptyList()
+        else ayahs.groupBy { it.page }.entries.sortedBy { it.key }.map { it.key to it.value }
     }
     val pagerState = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
 
@@ -221,6 +229,8 @@ fun QuranScreen(
     var showSurahSheet by remember { mutableStateOf(false) }
     var showReciterSheet by remember { mutableStateOf(false) }
     var showTypographySheet by remember { mutableStateOf(false) }
+    var showRangeSheet by remember { mutableStateOf(false) }
+    var showMushafLockBanner by remember { mutableStateOf(false) }
     var activeLongPressedAyah by remember { mutableStateOf<QuranAyah?>(null) }
     var paperTheme by remember { mutableStateOf(MushafPaperTheme.VINTAGE_PARCHMENT) }
     var continuousScrollMode by remember { mutableStateOf(false) }
@@ -239,10 +249,20 @@ fun QuranScreen(
         }
     }
 
-    val fontFamily = when (fontStyle) {
-        QuranFontStyle.AMIRI -> AmiriFontFamily
-        QuranFontStyle.NOTO_NASKH -> NotoNaskhArabicFontFamily
-        QuranFontStyle.TAJAWAL -> TajawalFontFamily
+    DisposableEffect(Unit) {
+        onDispose {
+            onStopAudio()
+        }
+    }
+
+    val fontFamily = if (readMode == QuranReadMode.ORIGINAL_MUSHAF_PAGE) {
+        AmiriFontFamily
+    } else {
+        when (fontStyle) {
+            QuranFontStyle.AMIRI -> AmiriFontFamily
+            QuranFontStyle.NOTO_NASKH -> NotoNaskhArabicFontFamily
+            QuranFontStyle.TAJAWAL -> TajawalFontFamily
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -352,13 +372,25 @@ fun QuranScreen(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = { onUpdateDisplayPrefs(null, (fontSizeSp - 2).coerceAtLeast(16), null) },
+                        onClick = {
+                            if (readMode == QuranReadMode.ORIGINAL_MUSHAF_PAGE) {
+                                showMushafLockBanner = true
+                            } else {
+                                onUpdateDisplayPrefs(null, (fontSizeSp - 2).coerceAtLeast(16), null, null)
+                            }
+                        },
                         modifier = Modifier.size(34.dp)
                     ) {
                         Icon(Icons.Filled.Remove, contentDescription = "تصغير الخط", tint = BrightGold, modifier = Modifier.size(18.dp))
                     }
                     IconButton(
-                        onClick = { onUpdateDisplayPrefs(null, (fontSizeSp + 2).coerceAtMost(36), null) },
+                        onClick = {
+                            if (readMode == QuranReadMode.ORIGINAL_MUSHAF_PAGE) {
+                                showMushafLockBanner = true
+                            } else {
+                                onUpdateDisplayPrefs(null, (fontSizeSp + 2).coerceAtMost(36), null, null)
+                            }
+                        },
                         modifier = Modifier.size(34.dp)
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = "تكبير الخط", tint = BrightGold, modifier = Modifier.size(18.dp))
@@ -366,11 +398,95 @@ fun QuranScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            // Read Mode Switcher: Original Mushaf Page vs Flexible Text + Range Recitation
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                QuranReadMode.entries.forEach { modeOpt ->
+                    val chosen = modeOpt == readMode
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (chosen) RoyalGold else EmeraldCardElevated,
+                        border = BorderStroke(1.dp, BrightGold),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable {
+                                onUpdateDisplayPrefs(null, null, null, modeOpt)
+                                if (modeOpt == QuranReadMode.ORIGINAL_MUSHAF_PAGE) {
+                                    continuousScrollMode = false
+                                } else {
+                                    showMushafLockBanner = false
+                                }
+                            }
+                            .testTag("quran_read_mode_${modeOpt.name.lowercase()}")
+                    ) {
+                        Text(
+                            text = modeOpt.labelAr,
+                            color = if (chosen) EmeraldDarkText else SoftChampagne,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = EmeraldCardElevated,
+                    border = BorderStroke(1.dp, RoyalGold),
+                    modifier = Modifier
+                        .clickable { showRangeSheet = true }
+                        .testTag("quran_ayah_range_button")
+                ) {
+                    Text(
+                        text = "نطاق آيات",
+                        color = BrightGold,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
+            if (showMushafLockBanner && readMode == QuranReadMode.ORIGINAL_MUSHAF_PAGE) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = EmeraldCardElevated,
+                    border = BorderStroke(1.dp, BrightGold),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "حجم الخط ثابت في وضع صفحة المصحف الأصلية للحفاظ على ترقيم الصفحات.",
+                            color = SoftChampagne,
+                            fontSize = 11.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = {
+                            onUpdateDisplayPrefs(null, null, null, QuranReadMode.FLEXIBLE_TEXT)
+                            showMushafLockBanner = false
+                        }) {
+                            Text("القراءة المرنة", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                        }
+                    }
+                }
+            }
 
             // Prominent "سماع السورة كاملة" Mode Launcher (Fade Out/In + Landscape Nature Edit)
             GlassEmeraldOvalPill(
-                label = "سماع السورة كاملة • عرض أفقي بالطبيعة",
+                label = "وضع الاستماع الكامل • عرض أفقي بالطبيعة",
                 icon = Icons.Filled.AutoAwesome,
                 onClick = {
                     onStopAudio()
@@ -402,7 +518,10 @@ fun QuranScreen(
                             }
                         }
                     }
-                } else if (continuousScrollMode) {
+                } else if (continuousScrollMode && readMode == QuranReadMode.FLEXIBLE_TEXT) {
+                    val firstAyah = ayahs.firstOrNull()
+                    val juz = firstAyah?.juz ?: 1
+                    val hizb = (((firstAyah?.hizbQuarter ?: 1) - 1).coerceAtLeast(0) / 4) + 1
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -411,7 +530,7 @@ fun QuranScreen(
                             MushafArchPageFrame(
                                 paperTheme = paperTheme,
                                 surahName = currentSurahMeta.nameAr,
-                                subtitle = "${currentSurahMeta.revelationTypeAr} • ${currentSurahMeta.ayahCount} آية • قراءة متصلة",
+                                subtitle = "${currentSurahMeta.revelationTypeAr} • الجزء $juz • الحزب $hizb • قراءة متصلة",
                                 pageBadge = "ص ${currentSurahMeta.startPage}",
                                 showBismillah = selectedSurahNumber != 1 && selectedSurahNumber != 9,
                                 fontFamily = fontFamily,
@@ -431,7 +550,10 @@ fun QuranScreen(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize()
                     ) { pageIndex ->
-                        val pageAyahs = pages.getOrElse(pageIndex) { emptyList() }
+                        val (realPageNum, pageAyahs) = pages.getOrElse(pageIndex) { (currentSurahMeta.startPage + pageIndex) to emptyList() }
+                        val firstAyah = pageAyahs.firstOrNull()
+                        val juz = firstAyah?.juz ?: 1
+                        val hizb = (((firstAyah?.hizbQuarter ?: 1) - 1).coerceAtLeast(0) / 4) + 1
                         val pageOffset = (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction
 
                         Box(
@@ -453,8 +575,8 @@ fun QuranScreen(
                                 MushafArchPageFrame(
                                     paperTheme = paperTheme,
                                     surahName = currentSurahMeta.nameAr,
-                                    subtitle = "${currentSurahMeta.revelationTypeAr} • صفحة ${pageIndex + 1} من ${pages.size.coerceAtLeast(1)}",
-                                    pageBadge = "ص ${currentSurahMeta.startPage + pageIndex}",
+                                    subtitle = "${currentSurahMeta.revelationTypeAr} • الجزء $juz • الحزب $hizb",
+                                    pageBadge = "ص $realPageNum",
                                     showBismillah = pageIndex == 0 && selectedSurahNumber != 1 && selectedSurahNumber != 9,
                                     fontFamily = fontFamily,
                                     fontSizeSp = fontSizeSp,
@@ -490,7 +612,7 @@ fun QuranScreen(
                     onClick = {
                         if (playingAyahKey != null) onStopAudio()
                         else {
-                            val pageStart = pages.getOrNull(pagerState.currentPage)?.firstOrNull() ?: ayahs.firstOrNull()
+                            val pageStart = pages.getOrNull(pagerState.currentPage)?.second?.firstOrNull() ?: ayahs.firstOrNull()
                             pageStart?.let { onPlayAyah(it, currentReciter, true) }
                         }
                     }
@@ -627,7 +749,7 @@ fun QuranScreen(
                             ?: ayahs.firstOrNull()
                         activeLongPressedAyah = null
                         if (prevAyah != null) {
-                            val targetPage = ((prevAyah.ayahNumber - 1) / 7).coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+                            val targetPage = pages.indexOfFirst { (_, list) -> list.any { it.ayahNumber == prevAyah.ayahNumber } }.coerceAtLeast(0)
                             scope.launch { pagerState.animateScrollToPage(targetPage) }
                             onPlayAyah(prevAyah, currentReciter, true)
                         }
@@ -722,7 +844,7 @@ fun QuranScreen(
                             color = if (chosen) RoyalGold.copy(alpha = 0.22f) else EmeraldSurface,
                             border = BorderStroke(1.dp, if (chosen) BrightGold else DeepBronzeGold.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth().clickable {
-                                onUpdateDisplayPrefs(null, null, r.id)
+                                onUpdateDisplayPrefs(null, null, r.id, null)
                                 showReciterSheet = false
                             }
                         ) {
@@ -759,9 +881,9 @@ fun QuranScreen(
         val ayahNum = activeAyah?.ayahNumber ?: 1
         CinematicLandscapeVideoEditOverlay(
             headerTitle = "سورة ${currentSurahMeta.nameAr}",
-            sceneIndexBadge = "الآية $ayahNum من ${currentSurahMeta.ayahCount}",
-            currentArabicText = activeAyah?.let { "${it.text} ﴿${it.ayahNumber}﴾" }
-                ?: "جارٍ تحميل آيات سورة ${currentSurahMeta.nameAr}...",
+            sceneIndexBadge = "",
+            currentArabicText = activeAyah?.text
+                ?: "جارٍ تحميل سورة ${currentSurahMeta.nameAr}...",
             secondaryCaption = null,
             progress = audioProgress,
             isPlaying = isAudioStreaming,
@@ -769,8 +891,9 @@ fun QuranScreen(
             preferredBackdropRes = null,
             reciters = IslamicStaticCatalog.reciters,
             selectedReciter = currentReciter,
+            hideVerseNumbersAndBadges = true,
             onSelectReciter = { chosenReciter ->
-                onUpdateDisplayPrefs(null, null, chosenReciter.id)
+                onUpdateDisplayPrefs(null, null, chosenReciter.id, null)
                 if (isLandscapeGateReady) {
                     onRestartSurahFromAyah(chosenReciter, ayahNum)
                 }
@@ -815,7 +938,7 @@ fun QuranScreen(
                         color = if (chosen) RoyalGold.copy(alpha = 0.22f) else EmeraldSurface,
                         border = BorderStroke(1.dp, if (chosen) BrightGold else DeepBronzeGold.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth().clickable {
-                            onUpdateDisplayPrefs(st, null, null)
+                            onUpdateDisplayPrefs(st, null, null, null)
                             showTypographySheet = false
                         }
                     ) {
@@ -834,6 +957,69 @@ fun QuranScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (showRangeSheet) {
+        var fromInput by remember(selectedSurahNumber) { mutableStateOf("1") }
+        var toInput by remember(selectedSurahNumber) { mutableStateOf(currentSurahMeta.ayahCount.coerceAtMost(10).toString()) }
+        ModalBottomSheet(onDismissRequest = { showRangeSheet = false }, containerColor = EmeraldDeep) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "سماع نطاق آيات متواصل (سورة ${currentSurahMeta.nameAr})",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = BrightGold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = fromInput,
+                        onValueChange = { fromInput = it.filter { c -> c.isDigit() }.take(3) },
+                        label = { Text("من آية") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = BrightGold,
+                            unfocusedBorderColor = DeepBronzeGold,
+                            focusedTextColor = IvoryText,
+                            unfocusedTextColor = IvoryText
+                        )
+                    )
+                    OutlinedTextField(
+                        value = toInput,
+                        onValueChange = { toInput = it.filter { c -> c.isDigit() }.take(3) },
+                        label = { Text("إلى آية (حتى ${currentSurahMeta.ayahCount})") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = BrightGold,
+                            unfocusedBorderColor = DeepBronzeGold,
+                            focusedTextColor = IvoryText,
+                            unfocusedTextColor = IvoryText
+                        )
+                    )
+                }
+                Royal3DButton(
+                    text = "تشغيل النطاق بصوت ${currentReciter.nameAr.removePrefix("الشيخ ")}",
+                    icon = Icons.Filled.PlayArrow,
+                    goldPrimary = true,
+                    onClick = {
+                        val s = fromInput.toIntOrNull()?.coerceIn(1, currentSurahMeta.ayahCount) ?: 1
+                        val e = toInput.toIntOrNull()?.coerceIn(s, currentSurahMeta.ayahCount) ?: s
+                        showRangeSheet = false
+                        onPlayAyahRange(s, e, currentReciter)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }

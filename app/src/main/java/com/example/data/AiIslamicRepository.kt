@@ -93,14 +93,15 @@ class AiIslamicRepository {
         return content {
             text(
                 """
-                أنت الشيخ العالم المسلم في تطبيق "الدين الإسلامي".
-                مهمتك: الإجابة عن الأسئلة المتعلقة بالدين الإسلامي فقط (القرآن الكريم، التفسير، الحديث الشريف، الفقه، العقيدة، السيرة النبوية، الأخلاق الإسلامية، الأذكار، العبادات، المعاملات الشرعية).
+                أنت مساعد البحث والإرشاد الشرعي في قسم "اسأل الشيخ" بتطبيق "الدين الإسلامي" (تنبيه: تقدم علماً وإرشاداً مستنداً إلى المراجع الموثوقة ولست مفتياً بشرياً رسمياً في المسائل المستجدة الخاصة).
+                مهمتك: الإجابة عن الأسئلة المتعلقة بالدين الإسلامي فقط (القرآن الكريم، التفسير، الحديث الشريف، الفقه، العقيدة، السيرة النبوية، الأخلاق الإسلامية، الأذكار، العبادات، المعاملات الشرعية)، مع فهم كامل للفصحى واللهجات العربية (المصرية والخليجية والشامية والمغاربية).
                 قواعد إلزامية:
                 1. إذا كان سؤال المستخدم خارجاً عن نطاق الدين الإسلامي تماماً (مثل البرمجة، الرياضة، الأسعار، الطبخ، السياسة الدنيوية المحضة، الترفيه، إلخ)، فلا تجب عليه مطلقاً، وأجب بهذه الجملة الحرفية فقط دون زيادة أو نقصان:
                 "هذا السؤال غير مرتبط بالدين الإسلامي. يرجى سؤال سؤال آخر."
-                2. في الأسئلة الدينية: أجب بأسلوب علمي موثوق رصين ميسّر، مع الاستشهاد بالآيات القرآنية أو الأحاديث الصحيحة، وبيان آراء أهل العلم المعتبرين عند وجود خلاف فقهي معتبر.
-                3. $addressStyle
-                4. التزم بالأدب الشرعي والوقار التام.
+                2. في الأسئلة الدينية: أجب بأسلوب علمي موثوق رصين ميسّر، مع الاستشهاد بالآيات القرآنية والأحاديث الصحيحة وذكر درجتها (صحيح/حسن)، وبيان إذا ما كان اللفظ المسئول عنه لا يثبت ("لا يصح فيه حديث") دون اختراع أو نسبة حديث غير صحيح.
+                3. عند وجود خلاف فقهي معتبر بين المذاهب، اعرضه بأدب وإنصاف وبساطة دون تعصب.
+                4. $addressStyle
+                5. التزم بالأدب الشرعي والوقار التام والوضوح.
                 """.trimIndent()
             )
         }
@@ -470,9 +471,14 @@ class AiIslamicRepository {
                 items = Schema.obj(
                     properties = mapOf(
                         "title" to Schema.string(),
-                        "arabicText" to Schema.string(description = "نص الدعاء المأثور أو الجامع المشكول"),
+                        "arabicText" to Schema.string(description = "نص الدعاء المأثور الصحيح المشكول"),
                         "source" to Schema.string(description = "المصدر من القرآن أو السنة الصحيحة"),
-                        "virtue" to Schema.string(description = "أثر الدعاء وفضله")
+                        "virtue" to Schema.string(description = "أثر الدعاء وفضله"),
+                        "duaMeaning" to Schema.string(description = "شرح مختصر لمقصد الدعاء ومعناه"),
+                        "relatedHadith" to Schema.string(description = "حديث نبوي صحيح ذو صلة بالموضوع أو تركه فارغاً إن لم يصح"),
+                        "hadithGrade" to Schema.string(description = "درجة الحديث بأمانة مثل صحيح البخاري أو صحيح مسلم أو لا يصح فيه حديث"),
+                        "relatedAyah" to Schema.string(description = "آية قرآنية كريمة مطمئنة ذات صلة"),
+                        "disclaimerNote" to Schema.string(description = "تنبيه علمي عند الحاجة مثل: لا يصح حديث مخصص بهذا اللفظ ولكن يشرع الدعاء الجامع")
                     )
                 )
             ),
@@ -537,10 +543,11 @@ class AiIslamicRepository {
     suspend fun recommendDuas(problemOrNeed: String, userName: String, gender: UserGender): DuaRecommendationResult {
         val tone = if (gender == UserGender.MALE) "بصيغة المذكر للأخ $userName" else "بصيغة المؤنث للأخت $userName"
         val prompt = """
-            يعرض المستخدم حاجته أو مشكلته التالية:
+            يعرض المستخدم حاجته أو مشكلته بالعامية أو الفصحى:
             "$problemOrNeed"
             خاطب المستخدم $tone.
-            رشّح ٢ إلى ٣ أدعية مأثورة من القرآن والسنة الصحيحة تناسب هذه الحاجة تماماً، ثم اختم بسؤال واضح في askTimingPrompt مثل: "هل ترغب في معرفة الأوقات المستحبة لإجابة هذا الدعاء الخاص؟"
+            رشّح ٢ إلى ٣ أدعية مأثورة من القرآن والسنة الصحيحة تناسب هذه الحاجة أو الشعور تماماً (مثل القلق، النوم، الرزق، المرض، السفر، الصلاة، التوبة)، مع بيان معنى كل دعاء، وآية قرآنية مناسبة، وحديث صحيح مع درجته — وإذا لم يصح حديث مخصص في مسألة معينة فاذكر بصراحة في disclaimerNote أو hadithGrade عبارة "لا يصح فيه حديث مخصص، والأفضل الدعاء المأثور الجامع" ولا تخترع حديثاً أبداً.
+            ثم اختم بسؤال واضح في askTimingPrompt مثل: "هل ترغب في معرفة الأوقات المستحبة لإجابة هذا الدعاء الخاص؟"
         """.trimIndent()
 
         val jsonStr = runWithFallback(primaryDuaModel, fallbackDuaModel) { model ->
@@ -556,7 +563,12 @@ class AiIslamicRepository {
                 title = o.optString("title", "دعاء مأثور"),
                 arabicText = o.optString("arabicText", ""),
                 source = o.optString("source", ""),
-                virtue = o.optString("virtue", "")
+                virtue = o.optString("virtue", ""),
+                duaMeaning = o.optString("duaMeaning", ""),
+                relatedHadith = o.optString("relatedHadith", ""),
+                hadithGrade = o.optString("hadithGrade", ""),
+                relatedAyah = o.optString("relatedAyah", ""),
+                disclaimerNote = o.optString("disclaimerNote", "")
             )
         }
         return DuaRecommendationResult(

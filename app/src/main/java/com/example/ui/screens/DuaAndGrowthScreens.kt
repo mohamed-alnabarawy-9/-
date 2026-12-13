@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
@@ -38,12 +39,14 @@ import androidx.compose.material.icons.filled.VolunteerActivism
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,10 +69,13 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.IslamicStaticCatalog
 import com.example.data.PrayerTimeCalculator
+import com.example.data.SoundEngine
 import com.example.model.DailySchedule
 import com.example.model.DuaRecommendationResult
 import com.example.model.DuaTimingGuidance
+import com.example.model.OfflineSemanticSearchResult
 import com.example.model.PrayerTimeEntry
+import com.example.model.UserGender
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
@@ -93,6 +99,9 @@ import java.util.Locale
 fun DuaScreen(
     duaResultState: AiTaskState<DuaRecommendationResult>,
     duaTimingState: AiTaskState<DuaTimingGuidance>,
+    soundEngine: SoundEngine,
+    offlineSemanticResult: OfflineSemanticSearchResult? = null,
+    gender: UserGender = UserGender.MALE,
     onFindDuas: (String) -> Unit,
     onRequestPreferredTimings: () -> Unit,
     onSpeakDua: (String) -> Unit,
@@ -102,6 +111,19 @@ fun DuaScreen(
 ) {
     var needInput by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(IslamicStaticCatalog.duaCategoryPills.first()) }
+    var voiceNotice by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) {
+        onDispose { soundEngine.stopSpeaking() }
+    }
+
+    val startVoiceInput = rememberVoiceInputLauncher(
+        onResult = { spoken ->
+            voiceNotice = null
+            needInput = spoken
+            onFindDuas(spoken)
+        },
+        onUnavailable = { msg -> voiceNotice = msg }
+    )
 
     val visibleCuratedDuas = remember(selectedCategory, needInput) {
         val q = needInput.trim()
@@ -151,9 +173,17 @@ fun DuaScreen(
                             OutlinedTextField(
                                 value = needInput,
                                 onValueChange = { needInput = it },
-                                placeholder = { Text("البحث عن دعاء أو كتابة حاجتك...", color = SoftChampagne) },
+                                placeholder = { Text("اكتب مشكلتك أو حاجتك (مثلاً: أنا قلق، ضيق رزق، قبل النوم)...", color = SoftChampagne) },
                                 leadingIcon = {
                                     Icon(Icons.Filled.Search, contentDescription = null, tint = BrightGold)
+                                },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = startVoiceInput,
+                                        modifier = Modifier.size(48.dp).testTag("dua_voice_input_button")
+                                    ) {
+                                        Icon(Icons.Filled.Mic, contentDescription = "إدخال صوتي للدعاء", tint = BrightGold)
+                                    }
                                 },
                                 singleLine = true,
                                 modifier = Modifier
@@ -166,9 +196,13 @@ fun DuaScreen(
                                     unfocusedTextColor = IvoryText
                                 )
                             )
+                            if (voiceNotice != null) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(voiceNotice.orEmpty(), color = SoftChampagne, fontSize = 11.5.sp)
+                            }
                             Spacer(modifier = Modifier.height(8.dp))
                             Royal3DButton(
-                                text = "ترشيح الأدعية المأثورة لحاجتي",
+                                text = "ترشيح الأدعية والأحاديث لحاجتي",
                                 icon = Icons.Filled.VolunteerActivism,
                                 testTag = "dua_submit_button",
                                 onClick = {
@@ -181,7 +215,7 @@ fun DuaScreen(
                     }
                 }
 
-                // 6 Populated Rounded Gold-Bordered Category Pills
+                // Populated Rounded Gold-Bordered Category Pills (all 9 categories)
                 item {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -200,6 +234,7 @@ fun DuaScreen(
                                     .clickable {
                                         selectedCategory = cat
                                         needInput = ""
+                                        onFindDuas(cat)
                                     }
                             ) {
                                 Text(
@@ -222,6 +257,71 @@ fun DuaScreen(
                     AtmosphericCornerAccent(accentColor = BrightGold)
                 }
 
+                // Offline Semantic Problem-Aware Result (instant, authentic, honest note if unverified)
+                if (offlineSemanticResult != null) {
+                    item {
+                        RoyalCard(borderColor = EmeraldBright) {
+                            Text(
+                                text = "نتائج فورية موثقة لموضوع: ${offlineSemanticResult.matchedTopicAr}",
+                                color = BrightGold,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            if (offlineSemanticResult.relatedAyahAr.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = EmeraldDeep.copy(alpha = 0.7f),
+                                    border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.6f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "آية جامعة للطمأنينة: ${offlineSemanticResult.relatedAyahAr}",
+                                        fontFamily = AmiriFontFamily,
+                                        color = SoftChampagne,
+                                        fontSize = 17.sp,
+                                        lineHeight = 28.sp,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                            }
+                            Text(
+                                text = offlineSemanticResult.honestyNoteAr,
+                                color = EmeraldBright,
+                                fontSize = 12.sp,
+                                lineHeight = 19.sp
+                            )
+                        }
+                    }
+                    items(offlineSemanticResult.duas, key = { "sem_${it.id}" }) { dua ->
+                        DuaOrnateCard(
+                            title = dua.title,
+                            categoryLabel = dua.categoryAr,
+                            arabicText = dua.arabicText,
+                            source = dua.source,
+                            virtue = dua.virtue,
+                            meaningAr = dua.meaningAr,
+                            relatedHadith = dua.relatedHadith,
+                            hadithGrade = dua.hadithGrade,
+                            relatedAyah = dua.relatedAyah,
+                            soundEngine = soundEngine,
+                            gender = gender,
+                            onSpeak = { onSpeakDua(dua.arabicText) },
+                            onSave = { onSaveDua(dua.title, "${dua.arabicText}\n\n${dua.virtue}", dua.source) }
+                        )
+                    }
+                    items(offlineSemanticResult.hadiths, key = { "sem_h_${it.id}" }) { h ->
+                        RoyalCard(borderColor = RoyalGold) {
+                            Text("حديث نبوي مساند: ${h.narrator} (${h.grade})", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(h.text, fontFamily = AmiriFontFamily, fontSize = 18.sp, lineHeight = 30.sp, color = IvoryText)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(h.briefExplanation, color = SoftChampagne, fontSize = 12.5.sp)
+                        }
+                    }
+                }
+
                 // AI Result Section when active
                 when (duaResultState) {
                     AiTaskState.Loading -> {
@@ -237,8 +337,8 @@ fun DuaScreen(
                     }
                     is AiTaskState.Error -> {
                         item {
-                            RoyalCard(borderColor = ErrorCrimson) {
-                                Text(duaResultState.message, color = ErrorCrimson)
+                            RoyalCard(borderColor = EmeraldBright) {
+                                Text(duaResultState.message, color = SoftChampagne, fontSize = 13.sp, lineHeight = 20.sp)
                             }
                         }
                     }
@@ -258,6 +358,13 @@ fun DuaScreen(
                                 arabicText = dua.arabicText,
                                 source = dua.source,
                                 virtue = dua.virtue,
+                                meaningAr = dua.duaMeaning,
+                                relatedHadith = dua.relatedHadith,
+                                hadithGrade = dua.hadithGrade,
+                                relatedAyah = dua.relatedAyah,
+                                disclaimerNote = dua.disclaimerNote,
+                                soundEngine = soundEngine,
+                                gender = gender,
                                 onSpeak = { onSpeakDua(dua.arabicText) },
                                 onSave = { onSaveDua(dua.title, "${dua.arabicText}\n\n${dua.virtue}", dua.source) }
                             )
@@ -307,7 +414,7 @@ fun DuaScreen(
                     AiTaskState.Idle -> Unit
                 }
 
-                // 3+ Populated Ornate Emerald & Gold Dua Cards (always filled!)
+                // Curated Dua Cards (always available offline!)
                 items(visibleCuratedDuas, key = { it.id }) { dua ->
                     DuaOrnateCard(
                         title = dua.title,
@@ -315,16 +422,22 @@ fun DuaScreen(
                         arabicText = dua.arabicText,
                         source = dua.source,
                         virtue = dua.virtue,
+                        meaningAr = dua.meaningAr,
+                        relatedHadith = dua.relatedHadith,
+                        hadithGrade = dua.hadithGrade,
+                        relatedAyah = dua.relatedAyah,
+                        soundEngine = soundEngine,
+                        gender = gender,
                         onSpeak = { onSpeakDua(dua.arabicText) },
                         onSave = { onSaveDua(dua.title, "${dua.arabicText}\n\n${dua.virtue}", dua.source) }
                     )
                 }
 
                 item {
-                    IllustrativeConceptBanner(
+                    ZoomableIllustrationCard(
                         drawableRes = R.drawable.img_illust_daily_reflection_1797073696050,
                         title = "آداب الدعاء وأوقات الإجابة",
-                        subtitle = "استقبل القبلة وارفع يديك بخشوع، وابدأ بالحمد والصلاة على النبي ﷺ خاصة في الثلث الأخير من الليل وبين الأذان والإقامة.",
+                        caption = "استقبل القبلة وارفع يديك بخشوع، وابدأ بالحمد والصلاة على النبي ﷺ خاصة في الثلث الأخير من الليل وبين الأذان والإقامة.",
                         accentColor = BrightGold
                     )
                 }
@@ -345,6 +458,13 @@ private fun DuaOrnateCard(
     arabicText: String,
     source: String,
     virtue: String,
+    meaningAr: String = "",
+    relatedHadith: String = "",
+    hadithGrade: String = "",
+    relatedAyah: String = "",
+    disclaimerNote: String = "",
+    soundEngine: SoundEngine,
+    gender: UserGender = UserGender.MALE,
     onSpeak: () -> Unit,
     onSave: () -> Unit
 ) {
@@ -400,10 +520,48 @@ private fun DuaOrnateCard(
         Spacer(modifier = Modifier.height(8.dp))
         Text("المصدر: $source", color = SoftChampagne, fontSize = 12.sp)
         Text("الفضل: $virtue", color = EmeraldBright, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        if (meaningAr.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("المعنى: $meaningAr", color = IvoryText, fontSize = 12.5.sp, lineHeight = 20.sp)
+        }
+        if (relatedHadith.isNotBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = EmeraldDeep.copy(alpha = 0.55f),
+                border = BorderStroke(0.8.dp, RoyalGold.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(8.dp)) {
+                    Text(
+                        text = if (hadithGrade.isNotBlank()) "الحديث المرفق ($hadithGrade):" else "الحديث المرفق:",
+                        color = BrightGold,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp
+                    )
+                    Text(relatedHadith, color = IvoryText, fontSize = 12.5.sp, lineHeight = 20.sp)
+                }
+            }
+        }
+        if (relatedAyah.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("آية ذات صلة: $relatedAyah", color = SoftChampagne, fontSize = 12.sp)
+        }
+        if (disclaimerNote.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(disclaimerNote, color = MutedSandText, fontSize = 11.5.sp)
+        }
         Spacer(modifier = Modifier.height(10.dp))
+        SynchronizedSpeechCard(
+            title = "الاستماع المتزامن للدعاء",
+            textToSpeak = if (meaningAr.isNotBlank()) "$arabicText. المعنى: $meaningAr" else arabicText,
+            soundEngine = soundEngine,
+            gender = gender
+        )
+        Spacer(modifier = Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Royal3DButton(
-                text = "سماع الدعاء",
+                text = "سماع سريع",
                 icon = Icons.AutoMirrored.Filled.VolumeUp,
                 goldPrimary = false,
                 onClick = onSpeak,
@@ -800,10 +958,10 @@ fun DailyGrowthScreen(
                 }
 
                 item {
-                    IllustrativeConceptBanner(
+                    ZoomableIllustrationCard(
                         drawableRes = R.drawable.img_illust_prayer_steps_1797073694429,
                         title = "البركة في تنظيم اليوم حول الصلوات",
-                        subtitle = "ربط أوقات العمل والعبادة بمحطات الصلوات الخمس يزيد الإنتاجية والهدوء.",
+                        caption = "ربط أوقات العمل والعبادة بمحطات الصلوات الخمس يزيد الإنتاجية والهدوء.",
                         accentColor = BrightGold
                     )
                 }

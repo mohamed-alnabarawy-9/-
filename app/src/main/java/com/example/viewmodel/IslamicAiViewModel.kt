@@ -11,10 +11,12 @@ import com.example.model.ConceptCorrectionItem
 import com.example.model.DailyFactItem
 import com.example.model.DuaRecommendationResult
 import com.example.model.DuaTimingGuidance
+import com.example.model.OfflineSemanticSearchResult
 import com.example.model.PrayerTimeEntry
 import com.example.model.QuranAyah
 import com.example.model.RecitationTestResult
 import com.example.model.SheikhChatMessage
+import com.example.model.TafsirEntry
 import com.example.model.UserGender
 import com.example.model.VisualTafsirMode
 import com.example.model.VisualTafsirScene
@@ -51,22 +53,22 @@ class IslamicAiViewModel(
         val raw = e.message.orEmpty().lowercase()
         return when {
             "app check" in raw || "attestation" in raw || "recaptcha" in raw ->
-                "تعذّر التحقق التلقائي من الجلسة حالياً، يُرجى التأكد من اتصال الإنترنت وتحديث خدمات Google Play ثم المحاولة مجدداً."
+                "تتطلب هذه الخدمة المباشرة اتصالاً نشطاً بالإنترنت حالياً، بينما تظل جميع السور والأدعية والأحاديث والمواقيت ودروس الصلاة متاحة بالكامل دون اتصال."
             "network" in raw || "unable to resolve host" in raw || "connect" in raw ->
-                "يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى."
+                "لا يتوفر اتصال بالإنترنت حالياً. يمكنك استخدام المحتوى المدمج بالكامل أو إعادة المحاولة عند عودة الشبكة."
             "quota" in raw || "429" in raw || "overloaded" in raw ->
                 "الخدمة مزدحمة مؤقتاً، انتظر لحظات ثم أعد المحاولة."
             else -> fallbackArabic
         }
     }
 
-    // 1. Sheikh Chat
+    // 1. Sheikh Assistant ("اسأل الشيخ")
     private val _sheikhMessages = MutableStateFlow<List<SheikhChatMessage>>(
         listOf(
             SheikhChatMessage(
                 id = "welcome",
                 isUser = false,
-                text = "السلام عليكم ورحمة الله وبركاته. أهلاً بك في قسم الشيخ؛ اسأل عن أي مسألة في القرآن الكريم، السنة النبوية، الفقه، العقيدة، أو الآداب الإسلامية."
+                text = "السلام عليكم ورحمة الله وبركاته. أهلاً بك في قسم اسأل الشيخ؛ اكتب أو تحدّث بسؤالك بالفصحى أو بالعامية في أي مسألة في القرآن الكريم، السنة الصحيحة، الفقه، أو الآداب الإسلامية."
             )
         )
     )
@@ -113,7 +115,24 @@ class IslamicAiViewModel(
         }
     }
 
-    // 2. Visual Tafsir Video (Full Surah or Specific Ayah)
+    // 2. Real Al-Muyassar Tafsir + Visual Storyboard Tafsir
+    private val _surahTafsirState = MutableStateFlow<AiTaskState<Pair<List<TafsirEntry>, Boolean>>>(AiTaskState.Idle)
+    val surahTafsirState: StateFlow<AiTaskState<Pair<List<TafsirEntry>, Boolean>>> = _surahTafsirState.asStateFlow()
+
+    fun loadRealSurahTafsir(surahNumber: Int) {
+        _surahTafsirState.value = AiTaskState.Loading
+        viewModelScope.launch {
+            try {
+                val res = QuranNetworkRepository.getSurahTafsir(surahNumber)
+                _surahTafsirState.value = AiTaskState.Success(res)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _surahTafsirState.value = AiTaskState.Error("تعذّر تحميل التفسير الميسّر حالياً.")
+            }
+        }
+    }
+
     private val _visualTafsirState = MutableStateFlow<AiTaskState<List<VisualTafsirScene>>>(AiTaskState.Idle)
     val visualTafsirState: StateFlow<AiTaskState<List<VisualTafsirScene>>> = _visualTafsirState.asStateFlow()
 
@@ -142,12 +161,12 @@ class IslamicAiViewModel(
                 _visualTafsirState.value = AiTaskState.Success(scenes)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Visual tafsir timeout", e)
-                _visualTafsirState.value = AiTaskState.Error("استغرق إنتاج فيديو التفسير وقتاً أطول من المعتاد، يُرجى المحاولة مجدداً.")
+                _visualTafsirState.value = AiTaskState.Error("استغرق تحضير العرض وقتاً أطول من المعتاد، يُرجى المحاولة مجدداً.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Visual tafsir error", e)
-                _visualTafsirState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر إنشاء فيديو التفسير المرئي."))
+                _visualTafsirState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر إنشاء العرض التوضيحي للتفسير."))
             }
         }
     }
@@ -244,7 +263,10 @@ class IslamicAiViewModel(
         }
     }
 
-    // 6. Dua Advisor + Preferred Timings
+    // 6. Dua Advisor (Offline Semantic + Cloud Recommendation) + Preferred Timings
+    private val _offlineSemanticDuaResult = MutableStateFlow<OfflineSemanticSearchResult?>(null)
+    val offlineSemanticDuaResult: StateFlow<OfflineSemanticSearchResult?> = _offlineSemanticDuaResult.asStateFlow()
+
     private val _duaResultState = MutableStateFlow<AiTaskState<DuaRecommendationResult>>(AiTaskState.Idle)
     val duaResultState: StateFlow<AiTaskState<DuaRecommendationResult>> = _duaResultState.asStateFlow()
 
@@ -257,6 +279,7 @@ class IslamicAiViewModel(
         val clean = need.trim()
         if (clean.isEmpty()) return
         lastDuaNeed = clean
+        _offlineSemanticDuaResult.value = IslamicStaticCatalog.searchOfflineSemanticDuaAndHadith(clean)
         _duaTimingState.value = AiTaskState.Idle
         _duaResultState.value = AiTaskState.Loading
         viewModelScope.launch {
@@ -264,12 +287,12 @@ class IslamicAiViewModel(
                 val res = aiRepository.recommendDuas(clean, userName, gender)
                 _duaResultState.value = AiTaskState.Success(res)
             } catch (e: TimeoutCancellationException) {
-                _duaResultState.value = AiTaskState.Error("انتهت المهلة، حاول مجدداً.")
+                _duaResultState.value = AiTaskState.Error("انتهت المهلة، يمكنك الاعتماد على النتائج الموثقة بالأسفل أو إعادة المحاولة.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Dua error", e)
-                _duaResultState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر ترشيح الأدعية."))
+                _duaResultState.value = AiTaskState.Error(friendlyAiError(e, "تم عرض الأدعية والأحاديث الموثقة أدناه."))
             }
         }
     }

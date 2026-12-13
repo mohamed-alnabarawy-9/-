@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.VolunteerActivism
@@ -230,7 +231,7 @@ fun HomeDashboardScreen(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "${profile?.locationCity ?: "مكة المكرمة"} • القادمة: ${nextPrayer.nameAr} (${nextPrayer.timeFormatted})",
+                                        text = "${profile?.locationCity ?: "القاهرة"} • القادمة: ${nextPrayer.nameAr} (${nextPrayer.timeFormatted})",
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             color = IvoryText,
                                             fontWeight = FontWeight.Bold,
@@ -284,6 +285,7 @@ fun HomeDashboardScreen(
 }
 
 private fun sectionIcon(section: AppSection): ImageVector = when (section) {
+    AppSection.LEARN_PRAYER -> Icons.Filled.School
     AppSection.QURAN -> Icons.AutoMirrored.Filled.MenuBook
     AppSection.VISUAL_TAFSIR -> Icons.Filled.AutoAwesome
     AppSection.CONCEPT_CORRECTION -> Icons.Filled.CheckCircleOutline

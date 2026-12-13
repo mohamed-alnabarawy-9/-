@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.model.CityLocation
+import com.example.model.PrayerCalcMethod
 import com.example.model.PrayerTimeEntry
 import java.util.Calendar
 import java.util.TimeZone
@@ -15,40 +17,96 @@ import kotlin.math.tan
 
 object PrayerTimeCalculator {
 
+    fun parseOffsetsCsv(csv: String?): List<Int> {
+        if (csv.isNullOrBlank()) return List(6) { 0 }
+        val parsed = csv.split(",").mapNotNull { it.trim().toIntOrNull()?.coerceIn(-30, 30) }
+        return List(6) { idx -> parsed.getOrElse(idx) { 0 } }
+    }
+
+    fun formatOffsetsCsv(offsets: List<Int>): String =
+        (0 until 6).joinToString(",") { idx -> offsets.getOrElse(idx) { 0 }.coerceIn(-30, 30).toString() }
+
+    fun resolveCityFromCoordinates(
+        latitude: Double,
+        longitude: Double,
+        geocodedCity: String?,
+        geocodedCountry: String?,
+        deviceTimeZone: TimeZone = TimeZone.getDefault()
+    ): CityLocation {
+        val nearest = IslamicStaticCatalog.cities.minByOrNull { c ->
+            val dLat = c.lat - latitude
+            val dLon = c.lon - longitude
+            dLat * dLat + dLon * dLon
+        }
+        val distSq = if (nearest != null) {
+            (nearest.lat - latitude) * (nearest.lat - latitude) + (nearest.lon - longitude) * (nearest.lon - longitude)
+        } else {
+            Double.MAX_VALUE
+        }
+        val nearCatalogCity = if (nearest != null && distSq < 4.0) nearest else null
+
+        val resolvedCityName = geocodedCity?.takeIf { it.isNotBlank() }
+            ?: nearCatalogCity?.cityAr?.ifBlank { "موقعي الحالي" }
+            ?: "موقعي الحالي"
+        val resolvedCountry = geocodedCountry?.takeIf { it.isNotBlank() }
+            ?: nearCatalogCity?.countryAr.orEmpty()
+        val resolvedTzId = nearCatalogCity?.timeZoneId?.takeIf { it.isNotBlank() }
+            ?: deviceTimeZone.id
+        val effectiveTz = TimeZone.getTimeZone(resolvedTzId)
+        val offsetHours = effectiveTz.getOffset(System.currentTimeMillis()) / 3600000.0
+        val resolvedGov = nearCatalogCity?.governorateAr.orEmpty()
+
+        return CityLocation(
+            cityAr = resolvedCityName,
+            countryAr = resolvedCountry,
+            lat = latitude,
+            lon = longitude,
+            timezoneOffsetHours = offsetHours,
+            timeZoneId = resolvedTzId,
+            governorateAr = resolvedGov
+        )
+    }
+
     fun calculateDailyPrayers(
         latitude: Double,
         longitude: Double,
-        calendar: Calendar = Calendar.getInstance()
+        calendar: Calendar = Calendar.getInstance(),
+        method: PrayerCalcMethod = PrayerCalcMethod.EGYPTIAN_SURVEY,
+        manualOffsets: List<Int> = emptyList(),
+        timeZoneId: String? = null
     ): List<PrayerTimeEntry> {
-        val year = calendar.get(Calendar.YEAR)
-        val month = calendar.get(Calendar.MONTH) + 1
-        val day = calendar.get(Calendar.DAY_OF_MONTH)
-        val tzOffsetHours = resolveTimeZoneOffset(latitude, longitude, calendar.timeZone)
+        val effectiveTz = resolveTimeZone(latitude, longitude, calendar.timeZone, timeZoneId)
+        val zonedCal = (calendar.clone() as Calendar).apply { timeZone = effectiveTz }
+        val year = zonedCal.get(Calendar.YEAR)
+        val month = zonedCal.get(Calendar.MONTH) + 1
+        val day = zonedCal.get(Calendar.DAY_OF_MONTH)
+        val tzOffsetHours = resolveTimeZoneOffset(latitude, longitude, zonedCal, effectiveTz, timeZoneId)
 
         val jd = julianDate(year, month, day) - longitude / (15.0 * 24.0)
 
-        val fajrAngle = 18.0
-        val ishaAngle = 17.5
+        val fajr = computePrayerTime(jd, 5.0 / 24.0, latitude, method.fajrAngle, isAfterNoon = false)
+        val sunrise = computePrayerTime(jd, 6.0 / 24.0, latitude, 0.833, isAfterNoon = false)
+        val dhuhr = computeMidDay(jd, 12.0 / 24.0)
+        val asr = computeAsr(jd, 13.0 / 24.0, latitude, factor = 1.0)
+        val maghrib = computePrayerTime(jd, 18.0 / 24.0, latitude, 0.833, isAfterNoon = true)
+        val isha = if (method.ishaMinutesAfterMaghrib != null) {
+            maghrib + method.ishaMinutesAfterMaghrib / 60.0
+        } else {
+            computePrayerTime(jd, 18.0 / 24.0, latitude, method.ishaAngle, isAfterNoon = true)
+        }
 
-        var fajr = computePrayerTime(jd, 5.0 / 24.0, latitude, fajrAngle, isAfterNoon = false)
-        var sunrise = computePrayerTime(jd, 6.0 / 24.0, latitude, 0.833, isAfterNoon = false)
-        var dhuhr = computeMidDay(jd, 12.0 / 24.0)
-        var asr = computeAsr(jd, 13.0 / 24.0, latitude, factor = 1.0)
-        var maghrib = computePrayerTime(jd, 18.0 / 24.0, latitude, 0.833, isAfterNoon = true)
-        var isha = computePrayerTime(jd, 18.0 / 24.0, latitude, ishaAngle, isAfterNoon = true)
-
-        val times = listOf(fajr, sunrise, dhuhr, asr, maghrib, isha).map { hours ->
+        val times = listOf(fajr, sunrise, dhuhr, asr, maghrib, isha).mapIndexed { index, hours ->
             val adjusted = fixHour(hours + tzOffsetHours - longitude / 15.0)
-            val totalMinutes = ((adjusted * 60.0) + 0.5).toInt()
-            val h = (totalMinutes / 60).mod(24)
+            val offsetMin = manualOffsets.getOrElse(index) { 0 }.coerceIn(-30, 30)
+            val totalMinutes = (((adjusted * 60.0) + 0.5).toInt() + offsetMin).mod(24 * 60)
+            val h = totalMinutes / 60
             val m = totalMinutes.mod(60)
             h to m
         }
 
-        val nowMinutes = calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE)
+        val nowMinutes = zonedCal.get(Calendar.HOUR_OF_DAY) * 60 + zonedCal.get(Calendar.MINUTE)
         val prayerMinutes = times.map { (h, m) -> h * 60 + m }
 
-        // Determine next prayer (excluding Sunrise if desired, or highlight next obligatory prayer)
         val obligatoryIndices = listOf(0, 2, 3, 4, 5)
         val nextIndex = obligatoryIndices.firstOrNull { idx -> prayerMinutes[idx] > nowMinutes } ?: 0
 
@@ -75,6 +133,30 @@ object PrayerTimeCalculator {
         }
     }
 
+    fun isDaylightSavingActive(timeZoneId: String?, timestampMs: Long = System.currentTimeMillis()): Boolean {
+        val tzId = timeZoneId?.takeIf { it.isNotBlank() } ?: return false
+        val tz = TimeZone.getTimeZone(tzId)
+        return tz.inDaylightTime(java.util.Date(timestampMs))
+    }
+
+    fun effectiveUtcOffsetLabel(
+        latitude: Double,
+        longitude: Double,
+        timeZoneId: String?,
+        calendar: Calendar = Calendar.getInstance()
+    ): String {
+        val tz = resolveTimeZone(latitude, longitude, calendar.timeZone, timeZoneId)
+        val offset = resolveTimeZoneOffset(latitude, longitude, calendar, tz, timeZoneId)
+        val hours = offset.toInt()
+        val mins = kotlin.math.abs(((offset - hours) * 60).toInt())
+        val dstSuffix = if (tz.inDaylightTime(calendar.time)) " (التوقيت الصيفي)" else ""
+        return if (mins == 0) {
+            "UTC${if (hours >= 0) "+" else ""}$hours$dstSuffix"
+        } else {
+            "UTC${if (hours >= 0) "+" else ""}$hours:${mins.toString().padStart(2, '0')}$dstSuffix"
+        }
+    }
+
     fun minutesUntilNextPrayer(prayers: List<PrayerTimeEntry>, calendar: Calendar = Calendar.getInstance()): Int {
         val next = prayers.firstOrNull { it.isNext } ?: return 0
         val nowMinutes = calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE)
@@ -82,8 +164,37 @@ object PrayerTimeCalculator {
         return if (target >= nowMinutes) target - nowMinutes else (24 * 60 - nowMinutes) + target
     }
 
-    private fun resolveTimeZoneOffset(lat: Double, lon: Double, fallbackTz: TimeZone): Double {
-        // Check known city match first so remote city selections display that city's local prayer times
+    private fun resolveTimeZone(
+        lat: Double,
+        lon: Double,
+        fallbackTz: TimeZone,
+        explicitTzId: String?
+    ): TimeZone {
+        if (!explicitTzId.isNullOrBlank()) {
+            return TimeZone.getTimeZone(explicitTzId)
+        }
+        val matched = IslamicStaticCatalog.cities.minByOrNull {
+            val dLat = it.lat - lat
+            val dLon = it.lon - lon
+            dLat * dLat + dLon * dLon
+        }
+        if (matched != null && matched.timeZoneId.isNotBlank()) {
+            val distSq = (matched.lat - lat) * (matched.lat - lat) + (matched.lon - lon) * (matched.lon - lon)
+            if (distSq < 4.0) return TimeZone.getTimeZone(matched.timeZoneId)
+        }
+        return fallbackTz
+    }
+
+    private fun resolveTimeZoneOffset(
+        lat: Double,
+        lon: Double,
+        calendar: Calendar,
+        resolvedTz: TimeZone,
+        explicitTzId: String?
+    ): Double {
+        if (!explicitTzId.isNullOrBlank()) {
+            return resolvedTz.getOffset(calendar.timeInMillis) / 3600000.0
+        }
         val matched = IslamicStaticCatalog.cities.minByOrNull {
             val dLat = it.lat - lat
             val dLon = it.lon - lon
@@ -91,9 +202,15 @@ object PrayerTimeCalculator {
         }
         if (matched != null) {
             val distSq = (matched.lat - lat) * (matched.lat - lat) + (matched.lon - lon) * (matched.lon - lon)
-            if (distSq < 4.0) return matched.timezoneOffsetHours
+            if (distSq < 4.0) {
+                return if (matched.timeZoneId.isNotBlank()) {
+                    TimeZone.getTimeZone(matched.timeZoneId).getOffset(calendar.timeInMillis) / 3600000.0
+                } else {
+                    matched.timezoneOffsetHours
+                }
+            }
         }
-        return fallbackTz.getOffset(System.currentTimeMillis()) / 3600000.0
+        return resolvedTz.getOffset(calendar.timeInMillis) / 3600000.0
     }
 
     private fun formatArabicTime12h(hour24: Int, minute: Int): String {

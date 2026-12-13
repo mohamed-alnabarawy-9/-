@@ -67,6 +67,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -178,9 +179,11 @@ fun RecitationTestScreen(
         }
     }
 
+    val latestIsRecording by rememberUpdatedState(isRecording)
+    val latestOnStopRecording by rememberUpdatedState(onStopRecording)
     DisposableEffect(Unit) {
         onDispose {
-            if (isRecording) onStopRecording()
+            if (latestIsRecording) latestOnStopRecording()
         }
     }
 
@@ -776,9 +779,11 @@ fun VoiceQualityScreen(
         }
     }
 
+    val latestIsRecording by rememberUpdatedState(isRecording)
+    val latestOnStopRecording by rememberUpdatedState(onStopRecording)
     DisposableEffect(Unit) {
         onDispose {
-            if (isRecording) onStopRecording()
+            if (latestIsRecording) latestOnStopRecording()
         }
     }
 

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WarningAmber
@@ -40,6 +41,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,8 +61,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.IslamicStaticCatalog
+import com.example.data.SoundEngine
 import com.example.model.HadithEntry
 import com.example.model.SheikhChatMessage
+import com.example.model.UserGender
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
@@ -91,11 +95,25 @@ fun SheikhScreen(
     messages: List<SheikhChatMessage>,
     isStreaming: Boolean,
     errorMsg: String?,
+    soundEngine: SoundEngine,
+    gender: UserGender = UserGender.MALE,
     onSendQuestion: (String) -> Unit,
     onSaveAnswer: (String) -> Unit,
     onBack: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
+    var voiceNotice by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) {
+        onDispose { soundEngine.stopSpeaking() }
+    }
+
+    val startVoiceInput = rememberVoiceInputLauncher(
+        onResult = { spoken ->
+            voiceNotice = null
+            input = spoken
+        },
+        onUnavailable = { msg -> voiceNotice = msg }
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
         EmeraldIslamicBackdrop(overlayImageRes = R.drawable.img_bg_sheikh_library, overlayAlpha = 0.30f)
@@ -107,8 +125,8 @@ fun SheikhScreen(
                 .imePadding()
         ) {
             DistinctSectionTopBar(
-                title = "قسم الأسئلة والشيوخ",
-                subtitle = "اسأل عالماً موثقاً — جواب مبني على الكتاب والسنة",
+                title = "اسأل الشيخ",
+                subtitle = "إرشاد شرعي وبحث علمي موثق بالدليل",
                 accentColor = BrightGold,
                 onBack = onBack,
                 trailingContent = {
@@ -180,7 +198,15 @@ fun SheikhScreen(
                         OutlinedTextField(
                             value = input,
                             onValueChange = { input = it },
-                            placeholder = { Text("اكتب سؤالك في الفقه أو العقيدة أو التفسير...", color = Color(0xFF4A6657)) },
+                            placeholder = { Text("اكتب أو تحدّث بسؤالك في الفقه أو العقيدة أو التفسير...", color = Color(0xFF4A6657)) },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = startVoiceInput,
+                                    modifier = Modifier.size(48.dp).testTag("sheikh_voice_input_button")
+                                ) {
+                                    Icon(Icons.Filled.Mic, contentDescription = "طرح سؤال بالصوت", tint = EmeraldAccent)
+                                }
+                            },
                             minLines = 2,
                             maxLines = 4,
                             modifier = Modifier
@@ -192,6 +218,16 @@ fun SheikhScreen(
                                 focusedTextColor = EmeraldDarkText,
                                 unfocusedTextColor = EmeraldDarkText
                             )
+                        )
+                        if (voiceNotice != null) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(voiceNotice.orEmpty(), color = ErrorCrimson, fontSize = 11.5.sp)
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "أداة مساعدة للتثقيف والبحث الديني من الكتاب والسنة، وتُراجع الفتاوى الخاصة والنوازل مع أهل العلم.",
+                            color = EmeraldDarkText.copy(alpha = 0.78f),
+                            fontSize = 11.5.sp
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         if (isStreaming) {
@@ -280,7 +316,7 @@ fun SheikhScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                 }
                                 Text(
-                                    text = if (msg.isUser) "سؤالك للشيخ" else "الشيخ العالم — الدين الإسلامي",
+                                    text = if (msg.isUser) "سؤالك للشيخ" else "اسأل الشيخ — إرشاد موثق",
                                     color = if (msg.isOutOfScopeWarning) ErrorCrimson else if (msg.isUser) EmeraldBright else BrightGold,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
@@ -289,7 +325,7 @@ fun SheikhScreen(
                             if (!msg.isUser && !msg.isOutOfScopeWarning && msg.id != "welcome" && msg.text != "...") {
                                 IconButton(
                                     onClick = { onSaveAnswer(msg.text) },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(Icons.Filled.BookmarkAdd, contentDescription = "حفظ الإجابة", tint = BrightGold, modifier = Modifier.size(19.dp))
                                 }
@@ -302,14 +338,23 @@ fun SheikhScreen(
                             fontSize = 15.5.sp,
                             lineHeight = 26.sp
                         )
+                        if (!msg.isUser && !msg.isOutOfScopeWarning && msg.text != "..." && !isStreaming) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            SynchronizedSpeechCard(
+                                title = "الاستماع المتزامن لإجابة الشيخ",
+                                textToSpeak = msg.text,
+                                soundEngine = soundEngine,
+                                gender = gender
+                            )
+                        }
                     }
                 }
 
                 item {
-                    IllustrativeConceptBanner(
+                    ZoomableIllustrationCard(
                         drawableRes = R.drawable.img_illust_hadith_sanad_1797073692910,
                         title = "أمانة الفتوى والدليل الشرعي",
-                        subtitle = "كل إجابة تقتصر على المسائل الشرعية والفقهية المستندة إلى الكتاب والسنة.",
+                        caption = "كل إجابة تقتصر على المسائل الشرعية والفقهية المستندة إلى الكتاب والسنة.",
                         accentColor = BrightGold
                     )
                 }
@@ -321,6 +366,8 @@ fun SheikhScreen(
 @Composable
 fun HadithScreen(
     hadithAiState: AiTaskState<String>,
+    soundEngine: SoundEngine,
+    gender: UserGender = UserGender.MALE,
     onQueryHadithAi: (String) -> Unit,
     onSpeakHadith: (String) -> Unit,
     onSaveHadith: (String, String, String) -> Unit,
@@ -329,6 +376,19 @@ fun HadithScreen(
     var selectedCategoryId by remember { mutableStateOf(IslamicStaticCatalog.hadithCategories.first().id) }
     var customTopicInput by remember { mutableStateOf("") }
     var expandedHadithId by remember { mutableStateOf<String?>(null) }
+    var voiceNotice by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) {
+        onDispose { soundEngine.stopSpeaking() }
+    }
+
+    val startVoiceInput = rememberVoiceInputLauncher(
+        onResult = { spoken ->
+            voiceNotice = null
+            customTopicInput = spoken
+            onQueryHadithAi(spoken)
+        },
+        onUnavailable = { msg -> voiceNotice = msg }
+    )
 
     val filteredHadiths = remember(selectedCategoryId) {
         IslamicStaticCatalog.hadiths.filter { it.categoryId == selectedCategoryId }
@@ -369,8 +429,16 @@ fun HadithScreen(
                         OutlinedTextField(
                             value = customTopicInput,
                             onValueChange = { customTopicInput = it },
-                            placeholder = { Text("البحث عن حديث أو موضوع...", color = Color(0xFF4A6657)) },
+                            placeholder = { Text("البحث عن حديث أو موضوع أو سؤال...", color = Color(0xFF4A6657)) },
                             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = DeepBronzeGold) },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = startVoiceInput,
+                                    modifier = Modifier.size(48.dp).testTag("hadith_voice_input_button")
+                                ) {
+                                    Icon(Icons.Filled.Mic, contentDescription = "بحث صوتي عن حديث", tint = EmeraldAccent)
+                                }
+                            },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -382,6 +450,10 @@ fun HadithScreen(
                                 unfocusedTextColor = EmeraldDarkText
                             )
                         )
+                        if (voiceNotice != null) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(voiceNotice.orEmpty(), color = ErrorCrimson, fontSize = 11.5.sp)
+                        }
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             Royal3DButton(
@@ -455,9 +527,16 @@ fun HadithScreen(
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(hadithAiState.data, color = ParchmentDarkText, lineHeight = 23.sp)
                                 Spacer(modifier = Modifier.height(10.dp))
+                                SynchronizedSpeechCard(
+                                    title = "الاستماع المتزامن للشرح الحديثي",
+                                    textToSpeak = hadithAiState.data,
+                                    soundEngine = soundEngine,
+                                    gender = gender
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     Royal3DButton(
-                                        text = "استماع",
+                                        text = "استماع سريع",
                                         icon = Icons.AutoMirrored.Filled.VolumeUp,
                                         goldPrimary = false,
                                         onClick = { onSpeakHadith(hadithAiState.data) },
@@ -481,6 +560,8 @@ fun HadithScreen(
                 items(filteredHadiths, key = { it.id }) { h ->
                     HadithMintCardItem(
                         entry = h,
+                        soundEngine = soundEngine,
+                        gender = gender,
                         isExpanded = expandedHadithId == h.id,
                         onToggleExpand = {
                             expandedHadithId = if (expandedHadithId == h.id) null else h.id
@@ -496,10 +577,10 @@ fun HadithScreen(
                 }
 
                 item {
-                    IllustrativeConceptBanner(
+                    ZoomableIllustrationCard(
                         drawableRes = R.drawable.img_illust_hadith_sanad_1797073692910,
                         title = "توثيق السند والمتن والأثر",
-                        subtitle = "كل حديث موثق بالراوي والدرجة العلمية مع بيان ثوابه وأثره العملي.",
+                        caption = "كل حديث موثق بالراوي والدرجة العلمية مع بيان ثوابه وأثره العملي.",
                         accentColor = BrightGold
                     )
                 }
@@ -511,6 +592,8 @@ fun HadithScreen(
 @Composable
 private fun HadithMintCardItem(
     entry: HadithEntry,
+    soundEngine: SoundEngine,
+    gender: UserGender,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
     onListen: () -> Unit,
@@ -601,6 +684,13 @@ private fun HadithMintCardItem(
                 color = ParchmentDarkText,
                 fontSize = 14.sp,
                 lineHeight = 22.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            SynchronizedSpeechCard(
+                title = "الاستماع المتزامن للحديث والشرح",
+                textToSpeak = "${entry.text}. التفسير: ${entry.briefExplanation}",
+                soundEngine = soundEngine,
+                gender = gender
             )
         }
 

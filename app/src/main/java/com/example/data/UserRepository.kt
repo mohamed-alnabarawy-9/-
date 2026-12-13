@@ -38,8 +38,8 @@ class UserRepository(
             val now = System.currentTimeMillis()
             val existing = profileDao.getProfileOnce()
             val safeName = profile.displayName.trim().take(80).ifEmpty { "مسلم كريم" }
-            val safeCity = profile.locationCity.trim().take(100).ifEmpty { "مكة المكرمة" }
-            val safeCountry = profile.locationCountry.trim().take(100).ifEmpty { "المملكة العربية السعودية" }
+            val safeCity = profile.locationCity.trim().take(100).ifEmpty { "القاهرة" }
+            val safeCountry = profile.locationCountry.trim().take(100).ifEmpty { "جمهورية مصر العربية" }
             val safeFontSize = profile.quranFontSizeSp.coerceIn(14L, 40L)
 
             val entity = profile.copy(
@@ -52,6 +52,12 @@ class UserRepository(
                 preferredReciterId = profile.preferredReciterId.take(60),
                 preferredAdhanVoiceId = profile.preferredAdhanVoiceId.take(60),
                 quranFontSizeSp = safeFontSize,
+                locationTimeZoneId = profile.locationTimeZoneId.take(60).ifBlank { "Africa/Cairo" },
+                prayerCalcMethod = profile.prayerCalcMethod.take(40).ifBlank { "EGYPTIAN_SURVEY" },
+                prayerOffsetsCsv = profile.prayerOffsetsCsv.take(60).ifBlank { "0,0,0,0,0,0" },
+                signedInEmail = profile.signedInEmail.trim().take(160),
+                signedInName = profile.signedInName.trim().take(120),
+                quranReadMode = profile.quranReadMode.take(40).ifBlank { "FLEXIBLE_TEXT" },
                 createdAt = existing?.createdAt ?: now,
                 updatedAt = now
             )

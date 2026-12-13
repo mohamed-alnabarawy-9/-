@@ -24,9 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
@@ -41,6 +44,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,11 +69,15 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.IslamicStaticCatalog
 import com.example.data.PrayerTimeCalculator
+import com.example.data.SoundEngine
+import com.example.model.AdhanVoiceInfo
 import com.example.model.HighlightColor
+import com.example.model.PrayerCalcMethod
 import com.example.model.PrayerTimeEntry
 import com.example.model.QuranBookmark
 import com.example.model.SavedCategory
 import com.example.model.SavedItem
+import com.example.model.UserGender
 import com.example.model.UserProfile
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
@@ -95,7 +103,12 @@ fun PrayersScreen(
     prayers: List<PrayerTimeEntry>,
     prayerBenefitState: AiTaskState<String>,
     isSpeaking: Boolean,
+    soundEngine: SoundEngine,
+    downloadedAdhanIds: Set<String> = emptySet(),
+    downloadingAdhanId: String? = null,
     onSelectAdhanVoice: (String) -> Unit,
+    onDownloadAdhan: (AdhanVoiceInfo) -> Unit = {},
+    onDeleteOfflineAdhan: (String) -> Unit = {},
     onTriggerPrayerWakeAlert: (PrayerTimeEntry, String) -> Unit,
     onRequestSpokenBenefit: (String) -> Unit,
     onStopSpeech: () -> Unit,
@@ -107,6 +120,7 @@ fun PrayersScreen(
         IslamicStaticCatalog.adhanVoices.firstOrNull { it.id == profile?.preferredAdhanVoiceId }
             ?: IslamicStaticCatalog.adhanVoices.first()
     }
+    var previewingAdhanId by remember { mutableStateOf<String?>(null) }
     var chosenPrayerForBenefit by remember { mutableStateOf("الفجر") }
     var activeGuidanceTab by remember { mutableStateOf(0) } // 0: بعد الصلاة, 1: قبل الصلاة, 2: الأحكام والآداب
     val nextPrayer = remember(prayers) { prayers.firstOrNull { it.isNext } ?: prayers.firstOrNull() }
@@ -114,7 +128,20 @@ fun PrayersScreen(
     val hoursLeft = minsLeft / 60
     val remMins = minsLeft % 60
     val countdownLabel = if (hoursLeft > 0) "$hoursLeft ساعة و $remMins دقيقة" else "$remMins دقيقة"
-    val city = profile?.locationCity ?: "مكة المكرمة"
+    val city = profile?.locationCity ?: "القاهرة"
+    val lat = profile?.latitude ?: 30.0444
+    val lon = profile?.longitude ?: 31.2357
+    val calcMethod = remember(profile?.prayerCalcMethod) { PrayerCalcMethod.fromRaw(profile?.prayerCalcMethod) }
+    val tzId = profile?.locationTimeZoneId?.takeIf { it.isNotBlank() } ?: "Africa/Cairo"
+    val dstOffsetLabel = remember(lat, lon, tzId) { PrayerTimeCalculator.effectiveUtcOffsetLabel(lat, lon, tzId) }
+    val gender = remember(profile?.gender) { UserGender.fromRaw(profile?.gender) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            soundEngine.stopAudioStream()
+            onStopSpeech()
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         EmeraldIslamicBackdrop(
@@ -177,12 +204,12 @@ fun PrayersScreen(
                     AllahAkbarCalligraphyDivider()
                 }
 
-                // 4. Visual Prayer Preparation Illustration
+                // 4. Visual Prayer Preparation Illustration (Tap to zoom)
                 item {
-                    IllustrativeConceptBanner(
+                    ZoomableIllustrationCard(
                         drawableRes = R.drawable.img_illust_prayer_steps_1797073694429,
                         title = "الطهارة واستقبال المحراب بسكينة",
-                        subtitle = "إسباغ الوضوء والاستعداد للصلاة بطمأنينة وخشوع في وقتها يغفر الذنوب ويشرح الصدر.",
+                        caption = "إسباغ الوضوء والاستعداد للصلاة بطمأنينة وخشوع في وقتها يغفر الذنوب ويشرح الصدر.",
                         accentColor = BrightGold
                     )
                 }
@@ -232,33 +259,125 @@ fun PrayersScreen(
                                 }
                             }
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = EmeraldCardElevated,
+                            border = BorderStroke(0.8.dp, RoyalGold.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = "طريقة الحساب: ${calcMethod.labelAr} • التوقيت: $dstOffsetLabel",
+                                    color = BrightGold,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = calcMethod.disclaimerAr,
+                                    color = SoftChampagne,
+                                    fontSize = 11.sp,
+                                    lineHeight = 17.sp
+                                )
+                                Text(
+                                    text = if (profile?.notifyPrayer != false) "التنبيه المحلي للصلوات مفعّل — يمكنك تخصيص طريقة الحساب وتعديل الدقائق من الإعدادات." else "التنبيه المحلي للصلوات متوقف — يمكنك تفعيله من الإعدادات.",
+                                    color = EmeraldBright,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
                     }
                 }
 
-                // 6. Adhan / Takbir Voice Selector
+                // 6. Adhan / Takbir Voice Selector + Preview + Real Offline Downloads
                 item {
                     RoyalCard {
                         Text(
-                            text = "اختيار صوت المؤذن والتكبير العذب",
+                            text = "أصوات المؤذنين والتكبير (معاينة وتحميل للأوفلاين)",
                             style = MaterialTheme.typography.titleMedium,
                             color = BrightGold,
                             fontWeight = FontWeight.Bold
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "يمكنك الاستماع لنموذج كل صوت أو تحميله محلياً ليعمل في تنبيه الصلاة بدون إنترنت.",
+                            color = MutedSandText,
+                            fontSize = 11.5.sp
+                        )
                         Spacer(modifier = Modifier.height(8.dp))
                         IslamicStaticCatalog.adhanVoices.forEach { v ->
                             val chosen = v.id == selectedVoice.id
+                            val isDownloaded = downloadedAdhanIds.contains(v.id)
+                            val isDownloadingThis = downloadingAdhanId == v.id
+                            val isPreviewingThis = previewingAdhanId == v.id
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (chosen) RoyalGold.copy(alpha = 0.24f) else EmeraldSurface,
                                 border = BorderStroke(1.dp, if (chosen) BrightGold else DeepBronzeGold.copy(alpha = 0.5f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 3.dp)
+                                    .padding(vertical = 4.dp)
                                     .clickable { onSelectAdhanVoice(v.id) }
                             ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(v.nameAr, color = if (chosen) BrightGold else IvoryText, fontWeight = FontWeight.Bold)
-                                    Text(v.styleAr, color = MutedSandText, fontSize = 12.sp)
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(v.nameAr, color = if (chosen) BrightGold else IvoryText, fontWeight = FontWeight.Bold)
+                                        Text(v.styleAr, color = MutedSandText, fontSize = 12.sp)
+                                        if (v.attributionAr.isNotBlank()) {
+                                            Text(v.attributionAr, color = SoftChampagne.copy(alpha = 0.85f), fontSize = 11.sp)
+                                        }
+                                        if (isDownloaded) {
+                                            Text("محمّل للعمل بدون إنترنت ✓", color = EmeraldBright, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = {
+                                                if (isPreviewingThis) {
+                                                    soundEngine.stopAudioStream()
+                                                    previewingAdhanId = null
+                                                } else {
+                                                    previewingAdhanId = v.id
+                                                    soundEngine.playAudioUrl(
+                                                        url = v.streamUrl,
+                                                        onComplete = { if (previewingAdhanId == v.id) previewingAdhanId = null },
+                                                        onErrorFallback = {
+                                                            if (previewingAdhanId == v.id) previewingAdhanId = null
+                                                            soundEngine.speakArabic("الله أكبر الله أكبر، ${v.nameAr}")
+                                                        }
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isPreviewingThis) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                                contentDescription = "معاينة صوت ${v.nameAr}",
+                                                tint = BrightGold
+                                            )
+                                        }
+                                        if (isDownloadingThis) {
+                                            CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
+                                        } else if (isDownloaded) {
+                                            IconButton(
+                                                onClick = { onDeleteOfflineAdhan(v.id) },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(Icons.Filled.CloudDone, contentDescription = "محمّل للأوفلاين — اضغط للحذف", tint = EmeraldBright)
+                                            }
+                                        } else {
+                                            IconButton(
+                                                onClick = { onDownloadAdhan(v) },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(Icons.Filled.CloudDownload, contentDescription = "تحميل للأوفلاين", tint = RoyalGold)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -332,7 +451,12 @@ fun PrayersScreen(
                             }
                             is AiTaskState.Success -> {
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Text(prayerBenefitState.data, color = SoftChampagne, lineHeight = 23.sp)
+                                SynchronizedSpeechCard(
+                                    title = "الشرح الصوتي لفائدة صلاة $chosenPrayerForBenefit",
+                                    textToSpeak = prayerBenefitState.data,
+                                    soundEngine = soundEngine,
+                                    gender = gender
+                                )
                             }
                             AiTaskState.Idle -> {}
                         }

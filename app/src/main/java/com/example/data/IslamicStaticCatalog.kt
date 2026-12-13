@@ -6,9 +6,12 @@ import com.example.model.ConceptCorrectionItem
 import com.example.model.DailyFactItem
 import com.example.model.HadithCategory
 import com.example.model.HadithEntry
+import com.example.model.OfflineSemanticSearchResult
+import com.example.model.PrayerLessonStep
 import com.example.model.QuranAyah
 import com.example.model.ReciterInfo
 import com.example.model.SurahMeta
+import com.example.model.TafsirEntry
 import java.util.Calendar
 
 object IslamicStaticCatalog {
@@ -17,47 +20,7 @@ object IslamicStaticCatalog {
         "اللهم اغفر لأمواتنا وأموات المسلمين، وعافهم واعفُ عنهم، وأكرم نزلهم، واجعل قبورهم روضةً من رياض الجنة.\n" +
             "اللهم بارك لصاحب هذا التطبيق ووفّقه لكل خير، واجعل هذا العمل خالصاً لوجهك الكريم وصدقةً جاريةً يُنتفع بها."
 
-    val cities: List<CityLocation> = listOf(
-        CityLocation("مكة المكرمة", "المملكة العربية السعودية", 21.4225, 39.8262, 3.0),
-        CityLocation("المدينة المنورة", "المملكة العربية السعودية", 24.4672, 39.6111, 3.0),
-        CityLocation("الرياض", "المملكة العربية السعودية", 24.7136, 46.6753, 3.0),
-        CityLocation("جدة", "المملكة العربية السعودية", 21.4858, 39.1925, 3.0),
-        CityLocation("الدمام", "المملكة العربية السعودية", 26.4207, 50.0888, 3.0),
-        CityLocation("القاهرة", "مصر", 30.0444, 31.2357, 2.0),
-        CityLocation("الإسكندرية", "مصر", 31.2001, 29.9187, 2.0),
-        CityLocation("الجيزة", "مصر", 30.0131, 31.2089, 2.0),
-        CityLocation("المنصورة", "مصر", 31.0409, 31.3785, 2.0),
-        CityLocation("دبي", "الإمارات العربية المتحدة", 25.2048, 55.2708, 4.0),
-        CityLocation("أبوظبي", "الإمارات العربية المتحدة", 24.4539, 54.3773, 4.0),
-        CityLocation("الشارقة", "الإمارات العربية المتحدة", 25.3463, 55.4209, 4.0),
-        CityLocation("الدوحة", "قطر", 25.2854, 51.5310, 3.0),
-        CityLocation("مدينة الكويت", "الكويت", 29.3759, 47.9774, 3.0),
-        CityLocation("المنامة", "البحرين", 26.2285, 50.5860, 3.0),
-        CityLocation("مسقط", "عُمان", 23.5880, 58.3829, 4.0),
-        CityLocation("عمّان", "الأردن", 31.9454, 35.9284, 3.0),
-        CityLocation("القدس الشريف", "فلسطين", 31.7683, 35.2137, 2.0),
-        CityLocation("دمشق", "سوريا", 33.5138, 36.2765, 3.0),
-        CityLocation("بيروت", "لبنان", 33.8938, 35.5018, 2.0),
-        CityLocation("بغداد", "العراق", 33.3152, 44.3661, 3.0),
-        CityLocation("صنعاء", "اليمن", 15.3694, 44.1910, 3.0),
-        CityLocation("الخرطوم", "السودان", 15.5007, 32.5599, 2.0),
-        CityLocation("تونس", "تونس", 36.8065, 10.1815, 1.0),
-        CityLocation("الجزائر", "الجزائر", 36.7538, 3.0588, 1.0),
-        CityLocation("الرباط", "المغرب", 34.0209, -6.8416, 1.0),
-        CityLocation("الدار البيضاء", "المغرب", 33.5731, -7.5898, 1.0),
-        CityLocation("فاس", "المغرب", 34.0181, -5.0078, 1.0),
-        CityLocation("طرابلس", "ليبيا", 32.8872, 13.1913, 2.0),
-        CityLocation("نواكشوط", "موريتانيا", 18.0735, -15.9582, 0.0),
-        CityLocation("إسطنبول", "تركيا", 41.0082, 28.9784, 3.0),
-        CityLocation("أنقرة", "تركيا", 39.9334, 32.8597, 3.0),
-        CityLocation("كوالالمبور", "ماليزيا", 3.1390, 101.6869, 8.0),
-        CityLocation("جاكرتا", "إندونيسيا", -6.2088, 106.8456, 7.0),
-        CityLocation("لندن", "المملكة المتحدة", 51.5072, -0.1276, 0.0),
-        CityLocation("باريس", "فرنسا", 48.8566, 2.3522, 1.0),
-        CityLocation("برلين", "ألمانيا", 52.5200, 13.4050, 1.0),
-        CityLocation("نيويورك", "الولايات المتحدة", 40.7128, -74.0060, -5.0),
-        CityLocation("تورونتو", "كندا", 43.6532, -79.3832, -5.0)
-    )
+    val cities: List<CityLocation> = EgyptCitiesCatalog.allCities
 
     val reciters: List<ReciterInfo> = listOf(
         ReciterInfo("minshawi", "الشيخ محمد صديق المنشاوي (مرتل)", "مصر", "ترتيل خاشع مؤثر", "Minshawy_Murattal_128kbps"),
@@ -89,32 +52,72 @@ object IslamicStaticCatalog {
         AdhanVoiceInfo(
             id = "makkah",
             nameAr = "أذان الحرم المكي الشريف",
-            styleAr = "نداء مهيب وقوي من مكة المكرمة",
-            streamUrl = "https://www.islamcan.com/audio/adhan/azan1.mp3"
+            styleAr = "نداء مهيب وقوي من المسجد الحرام",
+            streamUrl = "https://www.islamcan.com/audio/adhan/azan1.mp3",
+            attributionAr = "تسجيل صوتي عام من رحاب مكة المكرمة"
         ),
         AdhanVoiceInfo(
             id = "madinah",
             nameAr = "أذان المسجد النبوي الشريف",
             styleAr = "نبرة مدنية هادئة تملأ القلب سكينة",
-            streamUrl = "https://www.islamcan.com/audio/adhan/azan2.mp3"
+            streamUrl = "https://www.islamcan.com/audio/adhan/azan2.mp3",
+            attributionAr = "تسجيل صوتي عام من المسجد النبوي"
+        ),
+        AdhanVoiceInfo(
+            id = "aqsa",
+            nameAr = "أذان المسجد الأقصى المبارك",
+            styleAr = "نداء مقدس بنبرة شجية أصيلة",
+            streamUrl = "https://www.islamcan.com/audio/adhan/azan3.mp3",
+            attributionAr = "تسجيل صوتي للأذان على النمط المقدسي"
         ),
         AdhanVoiceInfo(
             id = "abdulbasit_adhan",
-            nameAr = "نداء بصوت الشيخ عبد الباسط",
-            styleAr = "أداء مصري أصيل رخيم",
-            streamUrl = "https://www.islamcan.com/audio/adhan/azan6.mp3"
+            nameAr = "الشيخ عبد الباسط عبد الصمد",
+            styleAr = "أداء مصري أصيل رخيم مهيب",
+            streamUrl = "https://www.islamcan.com/audio/adhan/azan6.mp3",
+            attributionAr = "صوت القارئ المصري الراحل الشيخ عبد الباسط عبد الصمد"
+        ),
+        AdhanVoiceInfo(
+            id = "husary_adhan",
+            nameAr = "الشيخ محمود خليل الحصري",
+            styleAr = "نطق متقن ونبرة وقورة هادئة",
+            streamUrl = "https://www.islamcan.com/audio/adhan/azan7.mp3",
+            attributionAr = "أداء منسوب لمدرسة التلاوة المصرية المتقنة"
+        ),
+        AdhanVoiceInfo(
+            id = "refaat_adhan",
+            nameAr = "النمط المصري الكلاسيكي (الشيخ محمد رفعت)",
+            styleAr = "روحانية القاهرة القديمة وخشوع الفجر",
+            streamUrl = "https://www.islamcan.com/audio/adhan/azan8.mp3",
+            attributionAr = "أداء مصري كلاسيكي هادئ"
         ),
         AdhanVoiceInfo(
             id = "alafasy_adhan",
-            nameAr = "نداء بصوت الشيخ مشاري العفاسي",
-            styleAr = "صوت خاشع واضح ومريح",
-            streamUrl = "https://www.islamcan.com/audio/adhan/azan11.mp3"
+            nameAr = "الشيخ مشاري راشد العفاسي",
+            styleAr = "صوت ندي خاشع واضح ومريح",
+            streamUrl = "https://www.islamcan.com/audio/adhan/azan11.mp3",
+            attributionAr = "تسجيل صوتي معروف للشيخ مشاري العفاسي"
+        ),
+        AdhanVoiceInfo(
+            id = "mulla_makkah",
+            nameAr = "الشيخ علي أحمد ملا (أسلوب الحرم)",
+            styleAr = "صدى حجازي شهير في التكبير والنداء",
+            streamUrl = "https://www.islamcan.com/audio/adhan/azan4.mp3",
+            attributionAr = "نداء حجازي على غرار أذان الحرم"
+        ),
+        AdhanVoiceInfo(
+            id = "qatami_adhan",
+            nameAr = "الشيخ ناصر القطامي",
+            styleAr = "نبرة دافئة هادئة مريحة للأذن",
+            streamUrl = "https://www.islamcan.com/audio/adhan/azan12.mp3",
+            attributionAr = "تسجيل أذان معاصر بصوت ندي"
         ),
         AdhanVoiceInfo(
             id = "takbir_haram",
             nameAr = "تكبيرات الحرم الشريف",
             styleAr = "الله أكبر الله أكبر لا إله إلا الله",
-            streamUrl = "https://www.islamcan.com/audio/takbir/takbir1.mp3"
+            streamUrl = "https://www.islamcan.com/audio/takbir/takbir1.mp3",
+            attributionAr = "تكبيرات جامعة للأعياد والمناسبات"
         )
     )
 
@@ -566,81 +569,16 @@ object IslamicStaticCatalog {
         "إدراك الركعة يكون بإدراك الركوع مع الإمام، وما فاتك من صلاة الجماعة تقضيه بعد تسليم الإمام بوقار دون عجلة."
     )
 
-    val duaCategoryPills: List<String> = listOf(
-        "الكرب والهم",
-        "الرزق والبركة",
-        "الشفاء والعافية",
-        "المغفرة والتوبة",
-        "الصباح والمساء",
-        "التوفيق والثبات"
-    )
+    val duaCategoryPills: List<String> = OfflineTafsirAndDuaCatalog.duaCategories
 
-    val curatedDuas: List<com.example.model.CuratedDua> = listOf(
-        com.example.model.CuratedDua(
-            id = "d1",
-            categoryAr = "الكرب والهم",
-            title = "دعاء تفريج الهمّ والحزن",
-            arabicText = "«اللَّهُمَّ إِنِّي عَبْدُكَ، ابْنُ عَبْدِكَ، ابْنُ أَمَتِكَ، نَاصِيَتِي بِيَدِكَ، مَاضٍ فِيَّ حُكْمُكَ، عَدْلٌ فِيَّ قَضَاؤُكَ، أَسْأَلُكَ بِكُلِّ اسْمٍ هُوَ لَكَ سَمَّيْتَ بِهِ نَفْسَكَ أَوْ عَلَّمْتَهُ أَحَدًا مِنْ خَلْقِكَ أَوْ أَنْزَلْتَهُ فِي كِتَابِكَ أَوِ اسْتَأْثَرْتَ بِهِ فِي عِلْمِ الْغَيْبِ عِنْدَكَ أَنْ تَجْعَلَ الْقُرْآنَ رَبِيعَ قَلْبِي، وَنُورَ صَدْرِي، وَجِلَاءَ حُزْنِي، وَذَهَابَ هَمِّي»",
-            source = "مسند أحمد وصححه الألباني",
-            virtue = "ما قاله عبد قطّ إلا أذهب الله همّه وحزنه وأبدله مكانه فرحاً"
-        ),
-        com.example.model.CuratedDua(
-            id = "d2",
-            categoryAr = "الكرب والهم",
-            title = "دعاء الكرب العظيم",
-            arabicText = "«لَا إِلَٰهَ إِلَّا أَنْتَ سُبْحَانَكَ إِنِّي كُنْتُ مِنَ الظَّالِمِينَ»",
-            source = "سورة الأنبياء: ٨٧ — حديث صحيح",
-            virtue = "دعوة ذي النون؛ لم يدعُ بها مسلم في شيء قط إلا استجاب الله له"
-        ),
-        com.example.model.CuratedDua(
-            id = "d3",
-            categoryAr = "الرزق والبركة",
-            title = "دعاء قضاء الدَّين والغنى الحلال",
-            arabicText = "«اللَّهُمَّ اكْفِنِي بِحَلَالِكَ عَنْ حَرَامِكَ، وَأَغْنِنِي بِفَضْلِكَ عَمَّنْ سِوَاكَ»",
-            source = "سنن الترمذي وحسنه الألباني",
-            virtue = "سبب عظيم لسداد الديون مهما عظمت والبركة في الرزق الحلال"
-        ),
-        com.example.model.CuratedDua(
-            id = "d4",
-            categoryAr = "الشفاء والعافية",
-            title = "دعاء سؤال العافية التامة",
-            arabicText = "«اللَّهُمَّ إِنِّي أَسْأَلُكَ الْعَفْوَ وَالْعَافِيَةَ فِي الدُّنْيَا وَالْآخِرَةِ، اللَّهُمَّ إِنِّي أَسْأَلُكَ الْعَفْوَ وَالْعَافِيَةَ فِي دِينِي وَدُنْيَايَ وَأَهْلِي وَمَالِي»",
-            source = "سنن أبي داود وابن ماجه",
-            virtue = "من أجمع الأدعية التي كان النبي ﷺ يحافظ عليها صباحاً ومساءً"
-        ),
-        com.example.model.CuratedDua(
-            id = "d5",
-            categoryAr = "المغفرة والتوبة",
-            title = "سيد الاستغفار",
-            arabicText = "«اللَّهُمَّ أَنْتَ رَبِّي لَا إِلَٰهَ إِلَّا أَنْتَ، خَلَقْتَنِي وَأَنَا عَبْدُكَ، وَأَنَا عَلَى عَهْدِكَ وَوَعْدِكَ مَا اسْتَطَعْتُ، أَعُوذُ بِكَ مِنْ شَرِّ مَا صَنَعْتُ، أَبُوءُ لَكَ بِنِعْمَتِكَ عَلَيَّ، وَأَبُوءُ بِذَنْبِي فَاغْفِرْ لِي فَإِنَّهُ لَا يَغْفِرُ الذُّنُوبَ إِلَّا أَنْتَ»",
-            source = "صحيح البخاري",
-            virtue = "من قالها موقناً بها في يومه أو ليلته ثم مات فهو من أهل الجنة"
-        ),
-        com.example.model.CuratedDua(
-            id = "d6",
-            categoryAr = "الصباح والمساء",
-            title = "دعاء الحفظ والتحصين اليومي",
-            arabicText = "«بِسْمِ اللَّهِ الَّذِي لَا يَضُرُّ مَعَ اسْمِهِ شَيْءٌ فِي الْأَرْضِ وَلَا فِي السَّمَاءِ وَهُوَ السَّمِيعُ الْعَلِيمُ»",
-            source = "سنن أبي داود والترمذي",
-            virtue = "من قالها ثلاثاً صباحاً ومساءً لم يضره شيء بإذن الله"
-        ),
-        com.example.model.CuratedDua(
-            id = "d7",
-            categoryAr = "التوفيق والثبات",
-            title = "دعاء ثبات القلب والرشاد",
-            arabicText = "«رَبَّنَا لَا تُزِغْ قُلُوبَنَا بَعْدَ إِذْ هَدَيْتَنَا وَهَبْ لَنَا مِنْ لَدُنْكَ رَحْمَةً ۚ إِنَّكَ أَنْتَ الْوَهَّابُ»",
-            source = "سورة آل عمران: ٨",
-            virtue = "دعاء الراسخين في العلم لطلب الثبات على الحق والهداية"
-        ),
-        com.example.model.CuratedDua(
-            id = "d8",
-            categoryAr = "التوفيق والثبات",
-            title = "دعاء تيسير الأمور وانشراح الصدر",
-            arabicText = "«رَبِّ اشْرَحْ لِي صَدْرِي وَيَسِّرْ لِي أَمْرِي وَاحْلُلْ عُقْدَةً مِنْ لِسَانِي يَفْقَهُوا قَوْلِي»",
-            source = "سورة طه: ٢٥-٢٨",
-            virtue = "دعاء نبي الله موسى عليه السلام عند الشدائد والمهمات العظيمة"
-        )
-    )
+    val curatedDuas: List<com.example.model.CuratedDua> = OfflineTafsirAndDuaCatalog.enrichedCuratedDuas
+
+    val bundledSurahTafsir: Map<Int, List<TafsirEntry>> = OfflineTafsirAndDuaCatalog.bundledSurahTafsir
+
+    val prayerCurriculumSteps: List<PrayerLessonStep> = PrayerCurriculumCatalog.steps
+
+    fun searchOfflineSemanticDuaAndHadith(query: String): OfflineSemanticSearchResult =
+        OfflineTafsirAndDuaCatalog.searchSemantic(query, hadiths)
 
     val dailyTopicTags: List<String> = listOf(
         "القرآن الكريم",

@@ -24,11 +24,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.LocationOn
@@ -46,6 +48,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,12 +63,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.auth.GoogleUserSession
 import com.example.data.IslamicStaticCatalog
+import com.example.data.PrayerTimeCalculator
 import com.example.model.CityLocation
 import com.example.model.UserGender
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldCardElevated
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSandText
 import com.example.ui.theme.ObsidianBlack
@@ -79,6 +86,11 @@ import java.util.Locale
 @Composable
 fun FirstTimeOnboardingScreen(
     initialDisplayName: String = "",
+    googleSession: GoogleUserSession? = null,
+    isAuthBusy: Boolean = false,
+    authNotice: String? = null,
+    onSignInGoogle: () -> Unit = {},
+    onDismissAuthNotice: () -> Unit = {},
     onComplete: (
         displayName: String,
         gender: UserGender,
@@ -90,21 +102,46 @@ fun FirstTimeOnboardingScreen(
 ) {
     val context = LocalContext.current
 
-    var displayName by remember { mutableStateOf(initialDisplayName.ifBlank { "مسلم كريم" }) }
+    var displayName by remember {
+        mutableStateOf(
+            googleSession?.displayName?.takeIf { it.isNotBlank() }
+                ?: initialDisplayName.ifBlank { "مسلم كريم" }
+        )
+    }
+    LaunchedEffect(googleSession) {
+        val gName = googleSession?.displayName?.trim().orEmpty()
+        if (gName.isNotBlank() && (displayName.isBlank() || displayName == "مسلم كريم")) {
+            displayName = gName
+        }
+    }
     var selectedGender by remember { mutableStateOf(UserGender.MALE) }
     var selectedCity by remember { mutableStateOf(IslamicStaticCatalog.cities.first()) }
     var citySearchQuery by remember { mutableStateOf("") }
+    var selectedGovFilter by remember { mutableStateOf("الكل") }
     var gpsStatusMsg by remember { mutableStateOf<String?>(null) }
 
     var notifyPrayer by remember { mutableStateOf(true) }
     var notifyDailyInfo by remember { mutableStateOf(true) }
     var notifyDhikr by remember { mutableStateOf(true) }
 
-    val filteredCities = remember(citySearchQuery) {
+    val govFilters = remember {
+        val egyptGovs = IslamicStaticCatalog.cities
+            .filter { it.countryAr == "جمهورية مصر العربية" && it.governorateAr.isNotBlank() }
+            .map { it.governorateAr }
+            .distinct()
+        listOf("الكل", "مدن عربية وعالمية") + egyptGovs
+    }
+
+    val filteredCities = remember(citySearchQuery, selectedGovFilter) {
         val q = citySearchQuery.trim()
-        if (q.isEmpty()) IslamicStaticCatalog.cities
-        else IslamicStaticCatalog.cities.filter {
-            it.cityAr.contains(q) || it.countryAr.contains(q)
+        val byGov = when (selectedGovFilter) {
+            "الكل" -> IslamicStaticCatalog.cities
+            "مدن عربية وعالمية" -> IslamicStaticCatalog.cities.filter { it.countryAr != "جمهورية مصر العربية" }
+            else -> IslamicStaticCatalog.cities.filter { it.governorateAr == selectedGovFilter }
+        }
+        if (q.isEmpty()) byGov
+        else byGov.filter {
+            it.cityAr.contains(q) || it.countryAr.contains(q) || it.governorateAr.contains(q)
         }
     }
 
@@ -123,25 +160,25 @@ fun FirstTimeOnboardingScreen(
             val client = LocationServices.getFusedLocationProviderClient(context)
             client.lastLocation.addOnSuccessListener { loc ->
                 if (loc != null) {
-                    val nearest = IslamicStaticCatalog.cities.minByOrNull { c ->
-                        val dLat = c.lat - loc.latitude
-                        val dLon = c.lon - loc.longitude
-                        dLat * dLat + dLon * dLon
-                    }
-                    var resolvedCityName = nearest?.cityAr ?: "موقعي الحالي"
-                    var resolvedCountry = nearest?.countryAr ?: ""
+                    var geocodedCity: String? = null
+                    var geocodedCountry: String? = null
                     try {
                         @Suppress("DEPRECATION")
                         val addresses = Geocoder(context, Locale("ar")).getFromLocation(loc.latitude, loc.longitude, 1)
                         if (!addresses.isNullOrEmpty()) {
-                            resolvedCityName = addresses[0].locality ?: addresses[0].adminArea ?: resolvedCityName
-                            resolvedCountry = addresses[0].countryName ?: resolvedCountry
+                            geocodedCity = addresses[0].locality ?: addresses[0].adminArea
+                            geocodedCountry = addresses[0].countryName
                         }
                     } catch (_: Exception) {
                     }
-                    val tzOffset = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 3600000.0
-                    selectedCity = CityLocation(resolvedCityName, resolvedCountry, loc.latitude, loc.longitude, tzOffset)
-                    gpsStatusMsg = "تم تحديد موقعك بدقة: $resolvedCityName ($resolvedCountry)"
+                    val resolved = PrayerTimeCalculator.resolveCityFromCoordinates(
+                        latitude = loc.latitude,
+                        longitude = loc.longitude,
+                        geocodedCity = geocodedCity,
+                        geocodedCountry = geocodedCountry
+                    )
+                    selectedCity = resolved
+                    gpsStatusMsg = "تم تحديد موقعك بدقة: ${resolved.cityAr}${if (resolved.countryAr.isNotBlank()) " (${resolved.countryAr})" else ""}"
                 } else {
                     gpsStatusMsg = "تعذّر الحصول على إشارة GPS حالياً، اختر مدينتك من القائمة."
                 }
@@ -186,6 +223,57 @@ fun FirstTimeOnboardingScreen(
                     text = "اضبط بياناتك لتخصيص الصوت والتخاطب ومواقيت الصلاة بدقة.",
                     style = MaterialTheme.typography.bodyMedium.copy(color = SoftChampagne)
                 )
+            }
+
+            // Optional Google Sign-In Card (non-blocking)
+            RoyalCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.AccountCircle, contentDescription = null, tint = BrightGold)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("تسجيل الدخول بجوجل (اختياري تماماً)", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "يمكنك ربط حساب جوجل أو الدخول مباشرة بدون حساب — كافة أقسام التطبيق تعمل محلياً ومجاناً بالكامل.",
+                    color = MutedSandText,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                if (googleSession != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = EmeraldCardElevated,
+                        border = BorderStroke(1.dp, EmeraldBright),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "متصل بحساب: ${googleSession.displayName} (${googleSession.email})",
+                            color = BrightGold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                } else {
+                    Royal3DButton(
+                        text = if (isAuthBusy) "جارٍ التحقق..." else "تسجيل الدخول بحساب جوجل (اختياري)",
+                        icon = Icons.Filled.AccountCircle,
+                        goldPrimary = false,
+                        enabled = !isAuthBusy,
+                        testTag = "onboarding_google_signin_button",
+                        onClick = onSignInGoogle,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (authNotice != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = authNotice,
+                        color = SoftChampagne,
+                        fontSize = 12.sp,
+                        modifier = Modifier.clickable { onDismissAuthNotice() }
+                    )
+                }
             }
 
             // 1. Name & Gender
@@ -283,7 +371,7 @@ fun FirstTimeOnboardingScreen(
                 OutlinedTextField(
                     value = citySearchQuery,
                     onValueChange = { citySearchQuery = it },
-                    label = { Text("ابحث عن مدينتك أو دولتك...") },
+                    label = { Text("ابحث عن محافظتك أو مركزك أو دولتك...") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = RoyalGold) },
                     singleLine = true,
                     modifier = Modifier
@@ -299,10 +387,27 @@ fun FirstTimeOnboardingScreen(
                     )
                 )
                 Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(govFilters) { gov ->
+                        val chosenGov = selectedGovFilter == gov
+                        FilterChip(
+                            selected = chosenGov,
+                            onClick = { selectedGovFilter = gov },
+                            label = { Text(gov, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = RoyalGold,
+                                selectedLabelColor = ObsidianBlack,
+                                containerColor = OnyxSurface,
+                                labelColor = IvoryText
+                            )
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 170.dp),
+                        .heightIn(max = 175.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(filteredCities) { city ->
@@ -320,10 +425,12 @@ fun FirstTimeOnboardingScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
+                                val govLabel = if (city.governorateAr.isNotBlank() && city.governorateAr != city.cityAr) " (${city.governorateAr})" else ""
                                 Text(
-                                    text = "${city.cityAr} — ${city.countryAr}",
+                                    text = "${city.cityAr}$govLabel — ${city.countryAr}",
                                     color = if (isChosen) BrightGold else IvoryText,
-                                    fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal
+                                    fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.weight(1f)
                                 )
                                 if (isChosen) {
                                     Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = BrightGold, modifier = Modifier.size(18.dp))

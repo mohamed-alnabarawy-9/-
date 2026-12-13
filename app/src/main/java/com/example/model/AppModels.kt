@@ -19,7 +19,7 @@ enum class SavedCategory(val labelAr: String) {
     HADITH("الأحاديث"),
     DAILY_INFO("المعلومة اليومية"),
     CORRECTION("تصحيح المفاهيم"),
-    SHEIKH("قسم الشيخ"),
+    SHEIKH("اسأل الشيخ"),
     SCHEDULE("الجدول اليومي");
 
     companion object {
@@ -52,15 +52,73 @@ enum class QuranFontStyle(val labelAr: String) {
     }
 }
 
+enum class QuranReadMode(val labelAr: String, val descriptionAr: String) {
+    ORIGINAL_MUSHAF_PAGE(
+        "صفحة المصحف الأصلية",
+        "تنسيق ثابت مطابق لرقم الصفحة والجزء والحزب (لا يتغير فيه حجم الخط للحفاظ على رسم الصفحة)"
+    ),
+    FLEXIBLE_TEXT(
+        "القراءة المرنة",
+        "تكبير وتصغير الخط بحرية واختيار نوع الخط والتمرير المريح للعين"
+    );
+
+    companion object {
+        fun fromRaw(raw: String?): QuranReadMode =
+            entries.firstOrNull { it.name == raw } ?: FLEXIBLE_TEXT
+    }
+}
+
+enum class PrayerCalcMethod(
+    val labelAr: String,
+    val fajrAngle: Double,
+    val ishaAngle: Double,
+    val ishaMinutesAfterMaghrib: Int? = null,
+    val disclaimerAr: String
+) {
+    EGYPTIAN_SURVEY(
+        "الهيئة المصرية العامة للمساحة",
+        19.5,
+        17.5,
+        null,
+        "حساب فلكي تقديري محلي وفق معايير الهيئة المصرية العامة للمساحة، وليس جدولاً رسمياً منشوراً مباشرة من الهيئة."
+    ),
+    UMM_AL_QURA(
+        "تقويم أم القرى",
+        18.5,
+        0.0,
+        90,
+        "حساب فلكي تقديري محلي وفق معايير تقويم أم القرى (90 دقيقة بعد المغرب)."
+    ),
+    MUSLIM_WORLD_LEAGUE(
+        "رابطة العالم الإسلامي",
+        18.0,
+        17.0,
+        null,
+        "حساب فلكي تقديري محلي وفق زوايا رابطة العالم الإسلامي."
+    ),
+    ISNA(
+        "الجمعية الإسلامية بأمريكا الشمالية",
+        15.0,
+        15.0,
+        null,
+        "حساب فلكي تقديري محلي وفق معايير ISNA."
+    );
+
+    companion object {
+        fun fromRaw(raw: String?): PrayerCalcMethod =
+            entries.firstOrNull { it.name == raw } ?: EGYPTIAN_SURVEY
+    }
+}
+
 @Entity(tableName = "user_profile")
 data class UserProfile(
     @PrimaryKey val id: String = "local_user",
     val displayName: String = "",
     val gender: String = UserGender.MALE.name,
-    val locationCity: String = "مكة المكرمة",
-    val locationCountry: String = "المملكة العربية السعودية",
-    val latitude: Double = 21.4225,
-    val longitude: Double = 39.8262,
+    val locationCity: String = "القاهرة",
+    val locationCountry: String = "جمهورية مصر العربية",
+    val latitude: Double = 30.0444,
+    val longitude: Double = 31.2357,
     val notifyPrayer: Boolean = true,
     val notifyDailyInfo: Boolean = true,
     val notifyDhikr: Boolean = true,
@@ -71,7 +129,13 @@ data class UserProfile(
     val quranFontSizeSp: Long = 22L,
     val onboardingCompleted: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val locationTimeZoneId: String = "Africa/Cairo",
+    val prayerCalcMethod: String = PrayerCalcMethod.EGYPTIAN_SURVEY.name,
+    val prayerOffsetsCsv: String = "0,0,0,0,0,0",
+    val signedInEmail: String = "",
+    val signedInName: String = "",
+    val quranReadMode: String = QuranReadMode.FLEXIBLE_TEXT.name
 )
 
 @Entity(tableName = "saved_items")
@@ -113,7 +177,9 @@ data class CityLocation(
     val countryAr: String,
     val lat: Double,
     val lon: Double,
-    val timezoneOffsetHours: Double
+    val timezoneOffsetHours: Double,
+    val governorateAr: String = "",
+    val timeZoneId: String = ""
 )
 
 data class ReciterInfo(
@@ -128,7 +194,8 @@ data class AdhanVoiceInfo(
     val id: String,
     val nameAr: String,
     val styleAr: String,
-    val streamUrl: String
+    val streamUrl: String,
+    val attributionAr: String = ""
 )
 
 data class SurahMeta(
@@ -144,7 +211,9 @@ data class QuranAyah(
     val surahName: String,
     val ayahNumber: Int,
     val text: String,
-    val page: Int
+    val page: Int,
+    val juz: Int = 1,
+    val hizbQuarter: Int = 1
 )
 
 data class PrayerTimeEntry(
@@ -225,7 +294,12 @@ data class RecommendedDua(
     val title: String,
     val arabicText: String,
     val source: String,
-    val virtue: String
+    val virtue: String,
+    val duaMeaning: String = "",
+    val relatedHadith: String = "",
+    val hadithGrade: String = "",
+    val relatedAyah: String = "",
+    val disclaimerNote: String = ""
 )
 
 data class DuaTimingGuidance(
@@ -291,7 +365,12 @@ data class CuratedDua(
     val title: String,
     val arabicText: String,
     val source: String,
-    val virtue: String
+    val virtue: String,
+    val meaningAr: String = "",
+    val relatedHadith: String = "",
+    val hadithGrade: String = "",
+    val relatedAyah: String = "",
+    val keywords: List<String> = emptyList()
 )
 
 data class SweetVoiceTrack(
@@ -304,21 +383,61 @@ data class SweetVoiceTrack(
     val durationLabel: String
 )
 
+data class TafsirEntry(
+    val surahNumber: Int,
+    val ayahNumber: Int,
+    val ayahText: String,
+    val tafsirText: String,
+    val sourceAr: String = "التفسير الميسّر — مجمع الملك فهد لطباعة المصحف الشريف"
+)
+
+enum class PrayerLessonGroup(val labelAr: String) {
+    ALL("الكل"),
+    CONDITIONS_WUDU("الشروط والوضوء"),
+    PILLARS_WORDS("الأركان والأذكار"),
+    CASES_MISTAKES("جماعة ومسافر ومريض وأخطاء")
+}
+
+data class PrayerLessonStep(
+    val id: Int,
+    val group: PrayerLessonGroup,
+    val titleAr: String,
+    val shortCueAr: String,
+    val explanationAr: String,
+    val exactAdhkarAr: List<String>,
+    val checklistAr: List<String>,
+    val fiqhNoteAr: String,
+    val sourceAr: String,
+    val illustrationKey: String,
+    val spokenScriptAr: String
+)
+
+data class OfflineSemanticSearchResult(
+    val queryAr: String,
+    val matchedTopicAr: String,
+    val duas: List<CuratedDua>,
+    val hadiths: List<HadithEntry>,
+    val relatedAyahAr: String,
+    val honestyNoteAr: String
+)
+
 enum class AppSection(
     val route: String,
     val titleAr: String,
     val shortDescAr: String
 ) {
+    LEARN_PRAYER("learn_prayer", "صلِّ صح", "تعلم الوضوء والصلاة والسنن خطوة بخطوة"),
     QURAN("quran", "القرآن الكريم", "قراءة وتلاوة وتفسير صفحات المصحف بسهولة"),
-    VISUAL_TAFSIR("visual_tafsir", "التفسير المرئي", "مشاهدة شرح مرئي للسور والآيات المختارة"),
+    VISUAL_TAFSIR("visual_tafsir", "التفسير المرئي", "التفسير الميسّر الموثق مع مشاهد توضيحية"),
     CONCEPT_CORRECTION("concept_correction", "تصحيح المفاهيم", "تصحيح العادات اليومية بدليلها الصحيح"),
     DAILY_INFO("daily_info", "المعلومات اليومية", "معلومات وأجور متجددة يومياً بدليلها"),
-    SHEIKH("sheikh", "قسم الشيخ", "أسئلة وأجوبة شرعية مشروحة بوضوح"),
-    HADITH("hadith", "قسم الأحاديث", "أحاديث نبوية مختارة ومسموعة مع شرحها"),
-    DUA("dua", "الدعاء", "أدعية مناسبة لحاجتك وأوقاتها المستحبة"),
+    SHEIKH("sheikh", "اسأل الشيخ", "أسئلة وأجوبة شرعية موثقة بالدليل"),
+    HADITH("hadith", "قسم الأحاديث", "أحاديث نبوية صحيحة ومسموعة مع شرحها"),
+    DUA("dua", "الدعاء", "أدعية مناسبة لحالتك وأوقاتها المستحبة"),
     DAILY_GROWTH("daily_growth", "الازدياد المعلوماتي", "تنظيم يومك ومواعيدك مع أوقات الصلاة"),
-    PRAYERS("prayers", "قسم الصلوات", "مواقيت الصلاة والتنبيهات والأذكار وأحكامها"),
+    PRAYERS("prayers", "قسم الصلوات", "مواقيت الصلاة والتنبيهات والأذان والأذكار"),
     VOICE_QUALITY("voice_quality", "الصوت العذب", "تلاوات هادئة وتحكيم التجويد والمقامات"),
     RECITATION_TEST("recitation_test", "التسميع للشيخ", "اختبر حفظك للقرآن مع تصحيح فوري دقيق")
 }
+
 

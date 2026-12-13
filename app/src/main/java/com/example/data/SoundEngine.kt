@@ -20,13 +20,23 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 private const val TAG = "SoundEngine"
 
 class SoundEngine(context: Context) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val downloadClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
 
     private var mediaPlayer: MediaPlayer? = null
     private var nextPreparedPlayer: MediaPlayer? = null
@@ -37,13 +47,38 @@ class SoundEngine(context: Context) {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var currentGender = UserGender.MALE
+    private var ttsFallbackJob: Job? = null
+    private var receivedRangeCallback = false
+    private var activeSpokenFullText: String = ""
+    private var resumeOffsetIndex: Int = 0
+    private var lastReportedStartIndex: Int = 0
+    private var activeUtteranceId: String = ""
 
     private var mediaRecorder: MediaRecorder? = null
     private var recordMeterJob: Job? = null
-    private val recordedAudioFile = java.io.File(appContext.cacheDir, "recitation_capture.m4a")
+    private val recordedAudioFile = File(appContext.cacheDir, "recitation_capture.m4a")
+    private val adhanDir = File(appContext.filesDir, "adhan").apply { if (!exists()) mkdirs() }
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
+
+    private val _isSpeechPaused = MutableStateFlow(false)
+    val isSpeechPaused: StateFlow<Boolean> = _isSpeechPaused.asStateFlow()
+
+    private val _spokenText = MutableStateFlow("")
+    val spokenText: StateFlow<String> = _spokenText.asStateFlow()
+
+    private val _spokenRange = MutableStateFlow<IntRange?>(null)
+    val spokenRange: StateFlow<IntRange?> = _spokenRange.asStateFlow()
+
+    private val _speechRate = MutableStateFlow(0.95f)
+    val speechRate: StateFlow<Float> = _speechRate.asStateFlow()
+
+    private val _availableArabicVoices = MutableStateFlow<List<String>>(emptyList())
+    val availableArabicVoices: StateFlow<List<String>> = _availableArabicVoices.asStateFlow()
+
+    private val _selectedVoiceName = MutableStateFlow<String?>(null)
+    val selectedVoiceName: StateFlow<String?> = _selectedVoiceName.asStateFlow()
 
     private val _isAudioStreaming = MutableStateFlow(false)
     val isAudioStreaming: StateFlow<Boolean> = _isAudioStreaming.asStateFlow()
@@ -63,8 +98,15 @@ class SoundEngine(context: Context) {
     private val _hasRecordedAudio = MutableStateFlow(false)
     val hasRecordedAudio: StateFlow<Boolean> = _hasRecordedAudio.asStateFlow()
 
+    private val _downloadedAdhanIds = MutableStateFlow<Set<String>>(emptySet())
+    val downloadedAdhanIds: StateFlow<Set<String>> = _downloadedAdhanIds.asStateFlow()
+
+    private val _downloadingAdhanId = MutableStateFlow<String?>(null)
+    val downloadingAdhanId: StateFlow<String?> = _downloadingAdhanId.asStateFlow()
+
     init {
         initTts()
+        refreshDownloadedAdhanIds()
     }
 
     private fun initTts() {
@@ -77,17 +119,53 @@ class SoundEngine(context: Context) {
                     if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                         engine.setLanguage(Locale.forLanguageTag("ar"))
                     }
+                    val arVoices = try {
+                        engine.voices.orEmpty()
+                            .filter { it.locale.language == "ar" }
+                            .map { it.name }
+                            .sorted()
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    _availableArabicVoices.value = arVoices
                     applyGenderVoice(currentGender)
+
                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
-                            _isSpeaking.value = true
+                            if (utteranceId == activeUtteranceId) {
+                                _isSpeaking.value = true
+                                _isSpeechPaused.value = false
+                            }
                         }
+
+                        override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                            if (utteranceId != activeUtteranceId) return
+                            receivedRangeCallback = true
+                            ttsFallbackJob?.cancel()
+                            val absStart = (resumeOffsetIndex + start).coerceIn(0, activeSpokenFullText.length)
+                            val absEnd = (resumeOffsetIndex + end).coerceIn(absStart, activeSpokenFullText.length)
+                            lastReportedStartIndex = absStart
+                            _spokenRange.value = absStart until absEnd
+                        }
+
                         override fun onDone(utteranceId: String?) {
-                            _isSpeaking.value = false
+                            if (utteranceId != activeUtteranceId) return
+                            ttsFallbackJob?.cancel()
+                            if (!_isSpeechPaused.value) {
+                                _isSpeaking.value = false
+                                _spokenRange.value = null
+                                lastReportedStartIndex = 0
+                                resumeOffsetIndex = 0
+                            }
                         }
+
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
+                            if (utteranceId != activeUtteranceId) return
+                            ttsFallbackJob?.cancel()
                             _isSpeaking.value = false
+                            _isSpeechPaused.value = false
+                            _spokenRange.value = null
                         }
                     })
                     ttsReady = true
@@ -105,29 +183,60 @@ class SoundEngine(context: Context) {
         }
     }
 
+    fun setSpeechRate(rate: Float) {
+        val clamped = rate.coerceIn(0.65f, 1.45f)
+        _speechRate.value = clamped
+        if (ttsReady) {
+            try {
+                tts?.setSpeechRate(clamped)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun selectArabicVoice(voiceName: String?) {
+        _selectedVoiceName.value = voiceName
+        val engine = tts ?: return
+        if (!ttsReady) return
+        try {
+            if (voiceName != null) {
+                val target = engine.voices.orEmpty().firstOrNull { it.name == voiceName }
+                if (target != null) {
+                    engine.voice = target
+                }
+            } else {
+                applyGenderVoice(currentGender)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun applyGenderVoice(gender: UserGender) {
         val engine = tts ?: return
         try {
+            val selectedName = _selectedVoiceName.value
             val voices = engine.voices.orEmpty().filter { it.locale.language == "ar" }
-            val desiredKeywords = if (gender == UserGender.FEMALE) {
-                listOf("female", "f0", "wavenet-a", "wavenet-d", "standard-a", "standard-d", "salma", "laila", "fatima")
+            val matched = if (!selectedName.isNullOrBlank()) {
+                voices.firstOrNull { it.name == selectedName }
             } else {
-                listOf("male", "m0", "wavenet-b", "wavenet-c", "standard-b", "standard-c", "tariq", "omar", "ahmed")
-            }
-            val matched = voices.firstOrNull { v ->
-                val name = v.name.lowercase()
-                desiredKeywords.any { key -> key in name }
+                val desiredKeywords = if (gender == UserGender.FEMALE) {
+                    listOf("female", "f0", "wavenet-a", "wavenet-d", "standard-a", "standard-d", "salma", "laila", "fatima")
+                } else {
+                    listOf("male", "m0", "wavenet-b", "wavenet-c", "standard-b", "standard-c", "tariq", "omar", "ahmed")
+                }
+                voices.firstOrNull { v ->
+                    val name = v.name.lowercase()
+                    desiredKeywords.any { key -> key in name }
+                }
             }
             if (matched != null) {
                 engine.voice = matched
+                if (_selectedVoiceName.value == null) {
+                    _selectedVoiceName.value = matched.name
+                }
             }
-            if (gender == UserGender.MALE) {
-                engine.setPitch(0.92f)
-                engine.setSpeechRate(0.93f)
-            } else {
-                engine.setPitch(1.08f)
-                engine.setSpeechRate(0.95f)
-            }
+            engine.setPitch(if (gender == UserGender.MALE) 0.94f else 1.06f)
+            engine.setSpeechRate(_speechRate.value)
         } catch (e: Exception) {
             Log.w(TAG, "Unable to apply gender voice", e)
         }
@@ -135,24 +244,173 @@ class SoundEngine(context: Context) {
 
     fun speakArabic(text: String, gender: UserGender = currentGender) {
         setGender(gender)
+        val clean = cleanForSpeech(text)
+        if (clean.isEmpty()) return
+
+        activeSpokenFullText = clean
+        _spokenText.value = clean
+        _spokenRange.value = null
+        _isSpeechPaused.value = false
+        resumeOffsetIndex = 0
+        lastReportedStartIndex = 0
+
         if (!ttsReady) return
+        speakChunkFrom(0)
+    }
+
+    fun pauseSpeaking() {
+        if (!_isSpeaking.value) return
+        _isSpeechPaused.value = true
+        _isSpeaking.value = false
+        ttsFallbackJob?.cancel()
         try {
-            val clean = text.replace(Regex("[*_#`]"), " ").trim()
-            if (clean.isEmpty()) return
-            val params = Bundle()
-            params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.95f)
-            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, params, "aldeen_${System.currentTimeMillis()}")
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun resumeSpeaking() {
+        if (!_isSpeechPaused.value || activeSpokenFullText.isEmpty() || !ttsReady) return
+        val wordBoundary = findWordStartAtOrBefore(activeSpokenFullText, lastReportedStartIndex)
+        _isSpeechPaused.value = false
+        speakChunkFrom(wordBoundary)
+    }
+
+    private fun speakChunkFrom(startIndex: Int) {
+        val safeStart = startIndex.coerceIn(0, activeSpokenFullText.length)
+        val slice = activeSpokenFullText.substring(safeStart).trimStart()
+        if (slice.isEmpty()) {
+            stopSpeaking()
+            return
+        }
+        val actualOffset = activeSpokenFullText.length - slice.length
+        resumeOffsetIndex = actualOffset
+        receivedRangeCallback = false
+        val uttId = "aldeen_${System.currentTimeMillis()}"
+        activeUtteranceId = uttId
+
+        try {
+            tts?.setSpeechRate(_speechRate.value)
+            val params = Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.96f)
+            }
+            _isSpeaking.value = true
+            tts?.speak(slice, TextToSpeech.QUEUE_FLUSH, params, uttId)
+            startTtsWordFallbackJob(slice, actualOffset, uttId)
         } catch (e: Exception) {
             Log.w(TAG, "TTS speak error", e)
+            _isSpeaking.value = false
+        }
+    }
+
+    private fun startTtsWordFallbackJob(slice: String, baseOffset: Int, uttId: String) {
+        ttsFallbackJob?.cancel()
+        ttsFallbackJob = scope.launch {
+            delay(650L)
+            if (!isActive || receivedRangeCallback || activeUtteranceId != uttId || !_isSpeaking.value) return@launch
+            val matches = Regex("\\S+").findAll(slice).toList()
+            for (match in matches) {
+                if (!isActive || receivedRangeCallback || activeUtteranceId != uttId || !_isSpeaking.value) break
+                val start = baseOffset + match.range.first
+                val end = baseOffset + match.range.last + 1
+                lastReportedStartIndex = start
+                _spokenRange.value = start until end
+                val msPerChar = (52f / _speechRate.value.coerceAtLeast(0.6f)).toLong().coerceIn(28L, 95L)
+                delay((match.value.length * msPerChar + 90L).coerceIn(180L, 850L))
+            }
         }
     }
 
     fun stopSpeaking() {
+        ttsFallbackJob?.cancel()
+        ttsFallbackJob = null
+        activeUtteranceId = ""
         try {
             tts?.stop()
         } catch (_: Exception) {
         }
         _isSpeaking.value = false
+        _isSpeechPaused.value = false
+        _spokenRange.value = null
+        resumeOffsetIndex = 0
+        lastReportedStartIndex = 0
+    }
+
+    private fun cleanForSpeech(raw: String): String =
+        raw.replace(Regex("[*_#`]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    private fun findWordStartAtOrBefore(text: String, idx: Int): Int {
+        var i = idx.coerceIn(0, text.length)
+        while (i > 0 && !text[i - 1].isWhitespace()) {
+            i--
+        }
+        return i
+    }
+
+    // ---- Offline Adhan Downloads & Playback Resolution ----
+    fun refreshDownloadedAdhanIds() {
+        val ids = adhanDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".mp3") && it.length() > 2048L }
+            ?.map { it.name.removeSuffix(".mp3") }
+            ?.toSet()
+            ?: emptySet()
+        _downloadedAdhanIds.value = ids
+    }
+
+    fun isAdhanDownloadedOffline(voiceId: String): Boolean {
+        val f = File(adhanDir, "$voiceId.mp3")
+        return f.exists() && f.length() > 2048L
+    }
+
+    suspend fun downloadAdhanOffline(voiceId: String, streamUrl: String): Result<File> {
+        _downloadingAdhanId.value = voiceId
+        return withContext(Dispatchers.IO) {
+            try {
+                val target = File(adhanDir, "$voiceId.mp3")
+                val tmp = File(adhanDir, "$voiceId.mp3.tmp")
+                val request = Request.Builder().url(streamUrl).build()
+                downloadClient.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        return@withContext Result.failure(IllegalStateException("HTTP ${resp.code}"))
+                    }
+                    val body = resp.body ?: return@withContext Result.failure(IllegalStateException("Empty body"))
+                    body.byteStream().use { input ->
+                        tmp.outputStream().use { out -> input.copyTo(out) }
+                    }
+                }
+                if (tmp.length() < 2048L) {
+                    tmp.delete()
+                    return@withContext Result.failure(IllegalStateException("ملف الصوت غير مكتمل"))
+                }
+                if (target.exists()) target.delete()
+                tmp.renameTo(target)
+                refreshDownloadedAdhanIds()
+                Result.success(target)
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                _downloadingAdhanId.value = null
+            }
+        }
+    }
+
+    fun deleteOfflineAdhan(voiceId: String) {
+        val f = File(adhanDir, "$voiceId.mp3")
+        if (f.exists()) f.delete()
+        refreshDownloadedAdhanIds()
+    }
+
+    internal fun resolvePlayableSource(url: String): String {
+        val matchedAdhan = IslamicStaticCatalog.adhanVoices.firstOrNull { it.streamUrl == url }
+        if (matchedAdhan != null) {
+            val localFile = File(adhanDir, "${matchedAdhan.id}.mp3")
+            if (localFile.exists() && localFile.length() > 2048L) {
+                return localFile.absolutePath
+            }
+        }
+        return url
     }
 
     private fun startProgressTracker(token: Long) {
@@ -182,7 +440,7 @@ class SoundEngine(context: Context) {
         onErrorFallback: () -> Unit = {}
     ) {
         playAudioUrlWithPreload(
-            url = url,
+            url = resolvePlayableSource(url),
             nextUrl = null,
             onPrepared = onPrepared,
             onComplete = onComplete,
@@ -190,10 +448,6 @@ class SoundEngine(context: Context) {
         )
     }
 
-    /**
-     * Plays a queue of Ayah URLs seamlessly using MediaPlayer.setNextMediaPlayer() so there is
-     * zero multi-second pause between consecutive ayahs.
-     */
     fun playContinuousUrls(
         urls: List<String>,
         startIndex: Int = 0,
@@ -206,12 +460,13 @@ class SoundEngine(context: Context) {
             onQueueFinished()
             return
         }
+        val resolved = urls.map { resolvePlayableSource(it) }
         val token = System.currentTimeMillis()
         activePlaylistToken = token
         _audioProgress.value = 0f
         _isAudioStreaming.value = true
         playQueueStep(
-            urls = urls,
+            urls = resolved,
             index = startIndex,
             token = token,
             preloadedPlayer = null,
@@ -282,12 +537,8 @@ class SoundEngine(context: Context) {
 
             active.setOnCompletionListener { finished ->
                 if (activePlaylistToken != token) return@setOnCompletionListener
-                try {
-                    finished.setNextMediaPlayer(null)
-                } catch (_: Exception) {}
-                try {
-                    finished.release()
-                } catch (_: Exception) {}
+                try { finished.setNextMediaPlayer(null) } catch (_: Exception) {}
+                try { finished.release() } catch (_: Exception) {}
 
                 if (index + 1 < urls.size) {
                     _audioProgress.value = 0f
@@ -319,7 +570,6 @@ class SoundEngine(context: Context) {
         }
 
         if (preloadedPlayer != null) {
-            // Android automatically started preloadedPlayer via setNextMediaPlayer at the exact end boundary
             mediaPlayer = preloadedPlayer
             _isAudioStreaming.value = true
             _audioProgress.value = 0f
@@ -386,6 +636,7 @@ class SoundEngine(context: Context) {
         onErrorFallback: () -> Unit = {}
     ) {
         stopAudioStream()
+        val resolved = resolvePlayableSource(url)
         val token = System.currentTimeMillis()
         activePlaylistToken = token
         _audioProgress.value = 0f
@@ -398,7 +649,7 @@ class SoundEngine(context: Context) {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                setDataSource(url)
+                setDataSource(resolved)
                 setOnPreparedListener {
                     if (activePlaylistToken != token) {
                         try { it.release() } catch (_: Exception) {}
@@ -426,7 +677,7 @@ class SoundEngine(context: Context) {
             }
             mediaPlayer = player
         } catch (e: Exception) {
-            Log.w(TAG, "MediaPlayer failed for $url", e)
+            Log.w(TAG, "MediaPlayer failed for $resolved", e)
             _isAudioStreaming.value = false
             onErrorFallback()
         }
@@ -457,22 +708,10 @@ class SoundEngine(context: Context) {
         activePlaylistToken = 0L
         progressJob?.cancel()
         progressJob = null
-        try {
-            mediaPlayer?.setNextMediaPlayer(null)
-        } catch (_: Exception) {
-        }
-        try {
-            mediaPlayer?.stop()
-        } catch (_: Exception) {
-        }
-        try {
-            mediaPlayer?.release()
-        } catch (_: Exception) {
-        }
-        try {
-            nextPreparedPlayer?.release()
-        } catch (_: Exception) {
-        }
+        try { mediaPlayer?.setNextMediaPlayer(null) } catch (_: Exception) {}
+        try { mediaPlayer?.stop() } catch (_: Exception) {}
+        try { mediaPlayer?.release() } catch (_: Exception) {}
+        try { nextPreparedPlayer?.release() } catch (_: Exception) {}
         mediaPlayer = null
         nextPreparedPlayer = null
         nextPreparedUrl = null
@@ -511,11 +750,7 @@ class SoundEngine(context: Context) {
             val startMs = System.currentTimeMillis()
             recordMeterJob = scope.launch {
                 while (isActive && _isRecording.value) {
-                    val amp = try {
-                        mediaRecorder?.maxAmplitude ?: 0
-                    } catch (_: Exception) {
-                        0
-                    }
+                    val amp = try { mediaRecorder?.maxAmplitude ?: 0 } catch (_: Exception) { 0 }
                     _recordingAmplitude.value = (amp / 18000f).coerceIn(0.05f, 1f)
                     _recordingSeconds.value = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
                     delay(70)
@@ -538,15 +773,10 @@ class SoundEngine(context: Context) {
         _recordingAmplitude.value = 0f
 
         if (rec != null) {
-            try {
-                rec.stop()
-            } catch (e: Exception) {
+            try { rec.stop() } catch (e: Exception) {
                 Log.w(TAG, "MediaRecorder stop warning: ${e.message}")
             }
-            try {
-                rec.release()
-            } catch (_: Exception) {
-            }
+            try { rec.release() } catch (_: Exception) {}
         }
         if (discard) {
             if (recordedAudioFile.exists()) recordedAudioFile.delete()
@@ -573,13 +803,35 @@ class SoundEngine(context: Context) {
         playAudioUrl(url = recordedAudioFile.absolutePath)
     }
 
+    fun stopAllOnScreenExit() {
+        if (_isRecording.value || mediaRecorder != null) {
+            stopVoiceRecording(discard = true)
+        }
+        stopAudioStream()
+        stopSpeaking()
+    }
+
     fun release() {
         stopVoiceRecording(discard = true)
         stopAudioStream()
         stopSpeaking()
-        try {
-            tts?.shutdown()
-        } catch (_: Exception) {
+        try { tts?.shutdown() } catch (_: Exception) {}
+    }
+
+    companion object {
+        /**
+         * Returns number of words currently visible in word-by-word mode so unspoken future words
+         * are NEVER rendered prematurely.
+         */
+        fun computeVisibleWordCount(
+            totalWords: Int,
+            progress: Float,
+            wordByWordMode: Boolean
+        ): Int {
+            if (totalWords <= 0) return 0
+            if (!wordByWordMode) return totalWords
+            val clamped = progress.coerceIn(0f, 1f)
+            return ((clamped * totalWords).toInt() + 1).coerceIn(1, totalWords)
         }
     }
 }

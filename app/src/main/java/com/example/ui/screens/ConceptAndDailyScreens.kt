@@ -29,17 +29,20 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.IslamicStaticCatalog
+import com.example.data.SoundEngine
 import com.example.model.ConceptCorrectionItem
 import com.example.model.DailyFactItem
 import com.example.ui.theme.AmiriFontFamily
@@ -80,12 +84,35 @@ import java.util.Calendar
 @Composable
 fun ConceptCorrectionScreen(
     conceptCheckState: AiTaskState<ConceptCorrectionItem>,
+    soundEngine: SoundEngine,
     onVerifyConcept: (String) -> Unit,
     onSaveCorrection: (ConceptCorrectionItem) -> Unit,
     onBack: () -> Unit
 ) {
     var habitInput by remember { mutableStateOf("") }
+    var voiceNotice by remember { mutableStateOf<String?>(null) }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var conceptsRevealed by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose { soundEngine.stopSpeaking() }
+    }
+
+    val startVoiceInput = rememberVoiceInputLauncher(
+        onResult = { spoken ->
+            voiceNotice = null
+            habitInput = spoken
+            conceptsRevealed = true
+            onVerifyConcept(spoken)
+        },
+        onUnavailable = { msg -> voiceNotice = msg }
+    )
+
+    LaunchedEffect(conceptCheckState) {
+        if (conceptCheckState is AiTaskState.Loading || conceptCheckState is AiTaskState.Success) {
+            conceptsRevealed = true
+        }
+    }
 
     val categories = remember {
         IslamicStaticCatalog.conceptCorrections.map { it.categoryAr }.distinct()
@@ -126,73 +153,16 @@ fun ConceptCorrectionScreen(
                 contentPadding = PaddingValues(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Top 2 Side-by-Side Comparison Square Cards (Emerald Truth vs Gold Error) + Center Star Medallion
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Emerald Card: Confirmed Truth
-                        RoyalCard(
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(12.dp),
-                            borderColor = BrightGold,
-                            containerColor = EmeraldCardElevated
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = EmeraldBright, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "الصواب الموثق",
-                                    color = BrightGold,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = highlightedItem.correctConcept,
-                                color = IvoryText,
-                                fontSize = 12.5.sp,
-                                lineHeight = 19.sp
-                            )
-                        }
-
-                        // Golden Parchment Card: Common Mistake
-                        OrnateParchmentCard(
-                            modifier = Modifier.weight(1f),
-                            backgroundColor = WarmGoldPanel,
-                            borderColor = BrightGold,
-                            contentPadding = PaddingValues(12.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = Color(0xFF7F1D1D), modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "الخطأ الشائع",
-                                    color = EmeraldDarkText,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = highlightedItem.commonMistake,
-                                color = EmeraldDarkText,
-                                fontSize = 12.5.sp,
-                                lineHeight = 19.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        EightPointStarBadge(size = 28.dp, tint = BrightGold)
-                    }
+                    ZoomableIllustrationCard(
+                        drawableRes = R.drawable.img_illust_concept_balance_1797073694569,
+                        title = "ميزان الحق والدليل الشرعي",
+                        caption = "قسم هادئ لفحص المفاهيم والعادات الشائعة ومقارنتها بالدليل الشرعي الصحيح عند رغبتك.",
+                        accentColor = BrightGold
+                    )
                 }
 
-                // Ornate Wide Emerald Card #1: Interactive Concept Checker
+                // Ornate Wide Emerald Card #1: Interactive Concept Checker + Voice Input
                 item {
                     RoyalCard(borderColor = BrightGold) {
                         Text(
@@ -206,6 +176,14 @@ fun ConceptCorrectionScreen(
                             onValueChange = { habitInput = it },
                             label = { Text("اكتب عادة يومية أو مفهوماً تريد التحقق منه...") },
                             minLines = 2,
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = startVoiceInput,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Filled.Mic, contentDescription = "إدخال بالصوت", tint = BrightGold)
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("concept_input"),
@@ -216,105 +194,152 @@ fun ConceptCorrectionScreen(
                                 unfocusedTextColor = IvoryText
                             )
                         )
+                        if (voiceNotice != null) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(voiceNotice.orEmpty(), color = SoftChampagne, fontSize = 12.sp)
+                        }
                         Spacer(modifier = Modifier.height(10.dp))
                         Royal3DButton(
-                            text = "زن المفهوم بالدليل الشرعي",
+                            text = if (habitInput.isNotBlank()) "صحح لي هذا المفهوم" else "صحح لي مفهومًا",
                             icon = Icons.Filled.FactCheck,
                             testTag = "verify_concept_button",
-                            onClick = { onVerifyConcept(habitInput) },
+                            onClick = {
+                                conceptsRevealed = true
+                                if (habitInput.isNotBlank()) {
+                                    onVerifyConcept(habitInput)
+                                } else {
+                                    highlightedItem = IslamicStaticCatalog.conceptCorrections.random()
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
 
-                when (conceptCheckState) {
-                    AiTaskState.Loading -> {
-                        item {
-                            RoyalCard(borderColor = BrightGold) {
+                if (conceptsRevealed) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            RoyalCard(
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(12.dp),
+                                borderColor = BrightGold,
+                                containerColor = EmeraldCardElevated
+                            ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text("جارٍ التحقق العلمي من المفهوم...", color = BrightGold)
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = EmeraldBright, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("الصواب الموثق", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(highlightedItem.correctConcept, color = IvoryText, fontSize = 12.5.sp, lineHeight = 19.sp)
+                            }
+
+                            OrnateParchmentCard(
+                                modifier = Modifier.weight(1f),
+                                backgroundColor = WarmGoldPanel,
+                                borderColor = BrightGold,
+                                contentPadding = PaddingValues(12.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = Color(0xFF7F1D1D), modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("الخطأ الشائع", color = EmeraldDarkText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(highlightedItem.commonMistake, color = EmeraldDarkText, fontSize = 12.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+
+                    item {
+                        SynchronizedSpeechCard(
+                            title = "استمع للتصحيح بصوت متزامن",
+                            textToSpeak = "الخطأ الشائع: ${highlightedItem.commonMistake}. أما الصواب بالدليل: ${highlightedItem.correctConcept}. الدليل: ${highlightedItem.evidence}",
+                            soundEngine = soundEngine
+                        )
+                    }
+
+                    when (conceptCheckState) {
+                        AiTaskState.Loading -> {
+                            item {
+                                RoyalCard(borderColor = BrightGold) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text("جارٍ التحقق العلمي من المفهوم...", color = BrightGold)
+                                    }
+                                }
+                            }
+                        }
+                        is AiTaskState.Error -> {
+                            item {
+                                RoyalCard(borderColor = ErrorCrimson) {
+                                    Text(conceptCheckState.message, color = ErrorCrimson)
+                                }
+                            }
+                        }
+                        is AiTaskState.Success -> {
+                            item {
+                                ConceptCorrectionCard(
+                                    item = conceptCheckState.data,
+                                    highlightNew = true,
+                                    onSelectComparison = { highlightedItem = conceptCheckState.data },
+                                    onSave = { onSaveCorrection(conceptCheckState.data) }
+                                )
+                            }
+                        }
+                        AiTaskState.Idle -> Unit
+                    }
+
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (selectedCategory == null) RoyalGold else EmeraldSurface,
+                                    border = BorderStroke(1.dp, BrightGold),
+                                    modifier = Modifier.clickable { selectedCategory = null }
+                                ) {
+                                    Text(
+                                        text = "الكل",
+                                        color = if (selectedCategory == null) EmeraldDeep else SoftChampagne,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                            items(categories) { cat ->
+                                val isSel = selectedCategory == cat
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (isSel) RoyalGold else EmeraldSurface,
+                                    border = BorderStroke(1.dp, BrightGold),
+                                    modifier = Modifier.clickable { selectedCategory = cat }
+                                ) {
+                                    Text(
+                                        text = cat,
+                                        color = if (isSel) EmeraldDeep else SoftChampagne,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
                                 }
                             }
                         }
                     }
-                    is AiTaskState.Error -> {
-                        item {
-                            RoyalCard(borderColor = ErrorCrimson) {
-                                Text(conceptCheckState.message, color = ErrorCrimson)
-                            }
-                        }
-                    }
-                    is AiTaskState.Success -> {
-                        item {
-                            ConceptCorrectionCard(
-                                item = conceptCheckState.data,
-                                highlightNew = true,
-                                onSelectComparison = { highlightedItem = conceptCheckState.data },
-                                onSave = { onSaveCorrection(conceptCheckState.data) }
-                            )
-                        }
-                    }
-                    AiTaskState.Idle -> Unit
-                }
 
-                // Category Filters
-                item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = if (selectedCategory == null) RoyalGold else EmeraldSurface,
-                                border = BorderStroke(1.dp, BrightGold),
-                                modifier = Modifier.clickable { selectedCategory = null }
-                            ) {
-                                Text(
-                                    text = "الكل",
-                                    color = if (selectedCategory == null) EmeraldDeep else SoftChampagne,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
-                        items(categories) { cat ->
-                            val isSel = selectedCategory == cat
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = if (isSel) RoyalGold else EmeraldSurface,
-                                border = BorderStroke(1.dp, BrightGold),
-                                modifier = Modifier.clickable { selectedCategory = cat }
-                            ) {
-                                Text(
-                                    text = cat,
-                                    color = if (isSel) EmeraldDeep else SoftChampagne,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
+                    items(visibleItems) { item ->
+                        ConceptCorrectionCard(
+                            item = item,
+                            highlightNew = item.id == highlightedItem.id,
+                            onSelectComparison = { highlightedItem = item },
+                            onSave = { onSaveCorrection(item) }
+                        )
                     }
-                }
-
-                // Ornate Wide Emerald Cards #2, #3, #4+
-                items(visibleItems) { item ->
-                    ConceptCorrectionCard(
-                        item = item,
-                        highlightNew = item.id == highlightedItem.id,
-                        onSelectComparison = { highlightedItem = item },
-                        onSave = { onSaveCorrection(item) }
-                    )
-                }
-
-                item {
-                    IllustrativeConceptBanner(
-                        drawableRes = R.drawable.img_illust_concept_balance_1797073694569,
-                        title = "ميزان الحق والدليل الشرعي",
-                        subtitle = "مقارنة المفهوم الشائع بالحكم الشرعي الموثق بالآيات والأحاديث الصحيحة.",
-                        accentColor = BrightGold
-                    )
                 }
             }
         }
@@ -407,6 +432,7 @@ fun DailyInfoScreen(
     dateKey: String,
     facts: List<DailyFactItem>,
     aiRefreshState: AiTaskState<Unit>,
+    soundEngine: SoundEngine,
     onCheckMidnightRefresh: () -> Unit,
     onRefreshWithAi: () -> Unit,
     onSaveFact: (DailyFactItem) -> Unit,
@@ -415,8 +441,12 @@ fun DailyInfoScreen(
     LaunchedEffect(Unit) {
         onCheckMidnightRefresh()
     }
+    DisposableEffect(Unit) {
+        onDispose { soundEngine.stopSpeaking() }
+    }
 
     var selectedTopic by remember { mutableStateOf<String?>(null) }
+    var factsRevealed by remember { mutableStateOf(false) }
 
     val midnightCountdown = remember {
         val cal = Calendar.getInstance()
@@ -452,7 +482,16 @@ fun DailyInfoScreen(
                 contentPadding = PaddingValues(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Top Calendar Hero Emerald Gold-Bordered Card
+                item {
+                    ZoomableIllustrationCard(
+                        drawableRes = R.drawable.img_illust_daily_reflection_1797073696050,
+                        title = "ثمرة المعلومة في العمل والعبادة",
+                        caption = "ابدأ يومك بمعلومة إيمانية موثقة هادئة ثم طبقها في عبادتك دون إرباك أو تزاحم.",
+                        accentColor = BrightGold
+                    )
+                }
+
+                // Top Calendar Hero Emerald Gold-Bordered Card (Calm Initial View)
                 item {
                     RoyalCard(
                         borderColor = BrightGold,
@@ -465,7 +504,7 @@ fun DailyInfoScreen(
                             Icon(Icons.Filled.CalendarMonth, contentDescription = null, tint = BrightGold, modifier = Modifier.size(34.dp))
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "٣ حقائق إيمانية ليوم $dateKey",
+                                text = if (!factsRevealed) "واحة المعلومات اليومية — $dateKey" else "٣ حقائق إيمانية ليوم $dateKey",
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontFamily = AmiriFontFamily,
                                     color = BrightGold,
@@ -490,7 +529,16 @@ fun DailyInfoScreen(
                                 }
                             }
                             Spacer(modifier = Modifier.height(10.dp))
-                            if (aiRefreshState is AiTaskState.Loading) {
+                            if (!factsRevealed) {
+                                Royal3DButton(
+                                    text = "اعرض معلومة اليوم",
+                                    icon = Icons.Filled.Lightbulb,
+                                    goldPrimary = true,
+                                    testTag = "reveal_daily_facts_button",
+                                    onClick = { factsRevealed = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else if (aiRefreshState is AiTaskState.Loading) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(20.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -514,126 +562,127 @@ fun DailyInfoScreen(
                     }
                 }
 
-                // 5 Populated Topic Pills
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        IslamicStaticCatalog.dailyTopicTags.forEach { tag ->
-                            val isSel = selectedTopic == tag
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = if (isSel) RoyalGold else EmeraldSurface,
-                                border = BorderStroke(1.1.dp, BrightGold),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        selectedTopic = if (selectedTopic == tag) null else tag
-                                    }
-                            ) {
-                                Text(
-                                    text = tag,
-                                    color = if (isSel) EmeraldDeep else SoftChampagne,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp)
-                                )
+                if (factsRevealed) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            IslamicStaticCatalog.dailyTopicTags.forEach { tag ->
+                                val isSel = selectedTopic == tag
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (isSel) RoyalGold else EmeraldSurface,
+                                    border = BorderStroke(1.1.dp, BrightGold),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable {
+                                            selectedTopic = if (selectedTopic == tag) null else tag
+                                        }
+                                ) {
+                                    Text(
+                                        text = tag,
+                                        color = if (isSel) EmeraldDeep else SoftChampagne,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp)
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                // Cards 1-3: Today's 3 Authentic Facts
-                itemsIndexed(facts) { index, fact ->
-                    RoyalCard(borderColor = BrightGold.copy(alpha = 0.88f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(BrightGold),
-                                contentAlignment = Alignment.Center
-                            ) {
+                    itemsIndexed(facts) { index, fact ->
+                        RoyalCard(borderColor = BrightGold.copy(alpha = 0.88f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(BrightGold),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${index + 1}",
+                                        color = EmeraldDeep,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = "${index + 1}",
-                                    color = EmeraldDeep,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp
+                                    text = fact.title,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontFamily = AmiriFontFamily,
+                                        color = BrightGold,
+                                        fontSize = 20.sp
+                                    ),
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = fact.title,
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontFamily = AmiriFontFamily,
-                                    color = BrightGold,
-                                    fontSize = 20.sp
-                                ),
-                                modifier = Modifier.weight(1f)
+                                text = fact.explanation,
+                                color = IvoryText,
+                                fontSize = 15.sp,
+                                lineHeight = 24.sp
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = EmeraldDeep.copy(alpha = 0.72f),
+                                border = BorderStroke(0.9.dp, RoyalGold.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text("الأجر والثواب: ${fact.reward}", color = EmeraldBright, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    Text("الدليل الصحيح: ${fact.evidence}", color = SoftChampagne, fontSize = 13.sp, lineHeight = 21.sp)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Royal3DButton(
+                                text = "حفظ المعلومة في خزانة الحفظ",
+                                icon = Icons.Filled.BookmarkAdd,
+                                goldPrimary = false,
+                                onClick = { onSaveFact(fact) },
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = fact.explanation,
-                            color = IvoryText,
-                            fontSize = 15.sp,
-                            lineHeight = 24.sp
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = EmeraldDeep.copy(alpha = 0.72f),
-                            border = BorderStroke(0.9.dp, RoyalGold.copy(alpha = 0.55f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text("الأجر والثواب: ${fact.reward}", color = EmeraldBright, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                                Text("الدليل الصحيح: ${fact.evidence}", color = SoftChampagne, fontSize = 13.sp, lineHeight = 21.sp)
-                            }
+                    }
+
+                    if (facts.isNotEmpty()) {
+                        item {
+                            val combinedSpeech = facts.joinToString(" ") { "${it.title}: ${it.explanation}. الدليل: ${it.evidence}." }
+                            SynchronizedSpeechCard(
+                                title = "استمع لمعلومات اليوم بصوت متزامن",
+                                textToSpeak = combinedSpeech,
+                                soundEngine = soundEngine
+                            )
                         }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Royal3DButton(
-                            text = "حفظ المعلومة في خزانة الحفظ",
-                            icon = Icons.Filled.BookmarkAdd,
-                            goldPrimary = false,
-                            onClick = { onSaveFact(fact) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
-                }
 
-                // Card #4: Daily Practical Action Challenge
-                item {
-                    RoyalCard(
-                        borderColor = BrightGold,
-                        containerColor = EmeraldCardElevated
-                    ) {
-                        Text(
-                            text = "تحدّي العمل الصالح لليوم${if (selectedTopic != null) " ($selectedTopic)" else ""}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = BrightGold
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "حافظ اليوم على قراءة آية الكرسي بعد كل صلاة مكتوبة، مع قول «سبحان الله وبحمده» ١٠٠ مرة صباحاً ومساءً لتُحط الخطايا وتُملأ صحيفتك بركة.",
-                            color = SoftChampagne,
-                            lineHeight = 23.sp,
-                            fontSize = 14.sp
-                        )
+                    item {
+                        RoyalCard(
+                            borderColor = BrightGold,
+                            containerColor = EmeraldCardElevated
+                        ) {
+                            Text(
+                                text = "تحدّي العمل الصالح لليوم${if (selectedTopic != null) " ($selectedTopic)" else ""}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = BrightGold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "حافظ اليوم على قراءة آية الكرسي بعد كل صلاة مكتوبة، مع قول «سبحان الله وبحمده» ١٠٠ مرة صباحاً ومساءً لتُحط الخطايا وتُملأ صحيفتك بركة.",
+                                color = SoftChampagne,
+                                lineHeight = 23.sp,
+                                fontSize = 14.sp
+                            )
+                        }
                     }
-                }
-
-                item {
-                    IllustrativeConceptBanner(
-                        drawableRes = R.drawable.img_illust_daily_reflection_1797073696050,
-                        title = "ثمرة المعلومة في العمل والعبادة",
-                        subtitle = "ربط المعرفة الشرعية اليومية بالتطبيق العملي يزيد الخشوع والبركة.",
-                        accentColor = BrightGold
-                    )
                 }
             }
         }

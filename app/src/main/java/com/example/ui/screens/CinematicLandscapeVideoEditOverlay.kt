@@ -152,7 +152,8 @@ fun CinematicLandscapeVideoEditOverlay(
     onPrevious: (() -> Unit)? = null,
     onNext: (() -> Unit)? = null,
     onLandscapeGateStateChanged: (Boolean) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    hideVerseNumbersAndBadges: Boolean = false
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -255,7 +256,8 @@ fun CinematicLandscapeVideoEditOverlay(
                         onTogglePlay = onTogglePlay,
                         onPrevious = onPrevious,
                         onNext = onNext,
-                        onDismiss = onDismiss
+                        onDismiss = onDismiss,
+                        hideVerseNumbersAndBadges = hideVerseNumbersAndBadges
                     )
                 }
             }
@@ -486,6 +488,12 @@ private fun LandscapeRotationGateScreen(
     }
 }
 
+private enum class OverlayWordColor(val labelAr: String, val color: Color) {
+    GOLD("ذهبي", Color(0xFFFFE082)),
+    IVORY("لؤلؤي", Color(0xFFFCFBF7)),
+    MINT("زمردي", Color(0xFFA7F3D0))
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FullScreenNatureVideoEditStage(
@@ -503,8 +511,12 @@ private fun FullScreenNatureVideoEditStage(
     onTogglePlay: () -> Unit,
     onPrevious: (() -> Unit)?,
     onNext: (() -> Unit)?,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    hideVerseNumbersAndBadges: Boolean = false
 ) {
+    var wordColorOption by remember { mutableStateOf(OverlayWordColor.GOLD) }
+    var fontSizeOffset by remember { mutableStateOf(0) }
+    var wordByWordMode by remember { mutableStateOf(true) }
     val infiniteTransition = rememberInfiniteTransition(label = "natureEditMotion")
     val cameraCycle by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -538,18 +550,24 @@ private fun FullScreenNatureVideoEditStage(
     val words = remember(currentArabicText) {
         currentArabicText.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
     }
-    val activeWordIdx = remember(effectiveProgress, isPlaying, words.size) {
-        if (words.isEmpty()) -1
-        else if (!isPlaying && effectiveProgress <= 0.01f) words.lastIndex
-        else (effectiveProgress * words.size).toInt().coerceIn(0, words.lastIndex)
+    val visibleWordCount = remember(effectiveProgress, words.size, wordByWordMode) {
+        com.example.data.SoundEngine.computeVisibleWordCount(
+            totalWords = words.size,
+            progress = effectiveProgress,
+            wordByWordMode = wordByWordMode
+        )
     }
+    val visibleWords = remember(words, visibleWordCount) {
+        words.take(visibleWordCount)
+    }
+    val activeWordIdx = (visibleWordCount - 1).coerceAtLeast(0)
 
-    val adaptiveWordFontSp = when {
+    val adaptiveWordFontSp = (when {
         words.size <= 10 -> 36
         words.size <= 22 -> 30
         words.size <= 36 -> 25
         else -> 21
-    }
+    } + fontSizeOffset).coerceIn(18, 44)
 
     Box(
         modifier = Modifier
@@ -578,22 +596,10 @@ private fun FullScreenNatureVideoEditStage(
             )
         }
 
-        // 2. Atmospheric Scrim + Golden Sunbeams + Drifting Luminous Motes
+        // 2. Pure Luminous Nature Atmosphere (no dark screen overlay)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-
-            // Cinematic depth gradient for crystal-clear calligraphic contrast
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Black.copy(alpha = 0.62f),
-                        Color.Black.copy(alpha = 0.36f),
-                        Color.Black.copy(alpha = 0.50f),
-                        Color.Black.copy(alpha = 0.78f)
-                    )
-                )
-            )
 
             // Warm top-right golden sun glow
             val glowCenter = Offset(w * 0.82f, h * 0.16f)
@@ -657,7 +663,7 @@ private fun FullScreenNatureVideoEditStage(
                             Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = BrightGold, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "$headerTitle • $sceneIndexBadge",
+                                text = if (hideVerseNumbersAndBadges || sceneIndexBadge.isBlank()) headerTitle else "$headerTitle • $sceneIndexBadge",
                                 fontFamily = ReemKufiFontFamily,
                                 color = BrightGold,
                                 fontWeight = FontWeight.Bold,
@@ -707,7 +713,7 @@ private fun FullScreenNatureVideoEditStage(
                 }
             }
 
-            // Center Calligraphic Stage: Progressive Word-by-Word Reveal in Ornate Font
+            // Center Calligraphic Stage: Spoken Words Only (never show unspoken future words prematurely)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -716,9 +722,9 @@ private fun FullScreenNatureVideoEditStage(
                 contentAlignment = Alignment.Center
             ) {
                 AnimatedContent(
-                    targetState = words,
+                    targetState = visibleWords,
                     transitionSpec = {
-                        fadeIn(tween(380)) togetherWith fadeOut(tween(260))
+                        fadeIn(tween(240)) togetherWith fadeOut(tween(180))
                     },
                     label = "ayahWordsStage"
                 ) { wordList ->
@@ -737,19 +743,14 @@ private fun FullScreenNatureVideoEditStage(
                             ) {
                                 wordList.forEachIndexed { idx, word ->
                                     val isCurrent = idx == activeWordIdx && isPlaying
-                                    val isSpoken = idx <= activeWordIdx
                                     val wordScale by animateFloatAsState(
-                                        targetValue = if (isCurrent) 1.16f else if (isSpoken) 1.02f else 0.94f,
-                                        animationSpec = tween(durationMillis = 260),
+                                        targetValue = if (isCurrent) 1.15f else 1.0f,
+                                        animationSpec = tween(durationMillis = 220),
                                         label = "wordScale"
                                     )
                                     val wordColor by animateColorAsState(
-                                        targetValue = when {
-                                            isCurrent -> GoldHighlight
-                                            isSpoken -> BrightGold
-                                            else -> IvoryText.copy(alpha = 0.24f)
-                                        },
-                                        animationSpec = tween(durationMillis = 280),
+                                        targetValue = if (isCurrent) wordColorOption.color else wordColorOption.color.copy(alpha = 0.90f),
+                                        animationSpec = tween(durationMillis = 240),
                                         label = "wordColor"
                                     )
 
@@ -759,12 +760,12 @@ private fun FullScreenNatureVideoEditStage(
                                             fontFamily = ArefRuqaaFontFamily,
                                             fontSize = adaptiveWordFontSp.sp,
                                             lineHeight = (adaptiveWordFontSp * 1.55f).sp,
-                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
                                             color = wordColor,
                                             shadow = Shadow(
-                                                color = if (isCurrent) RoyalGold.copy(alpha = 0.95f) else Color.Black.copy(alpha = 0.9f),
+                                                color = if (isCurrent) EmeraldDeep.copy(alpha = 0.96f) else Color.Black.copy(alpha = 0.88f),
                                                 offset = Offset(0f, 3f),
-                                                blurRadius = if (isCurrent) 22f else 10f
+                                                blurRadius = if (isCurrent) 18f else 12f
                                             )
                                         ),
                                         textAlign = TextAlign.Center,
@@ -780,7 +781,7 @@ private fun FullScreenNatureVideoEditStage(
                 }
             }
 
-            // Bottom Optional Caption + Progress & Transport Bar
+            // Bottom Optional Caption + Customization Controls + Progress & Transport Bar
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -789,8 +790,8 @@ private fun FullScreenNatureVideoEditStage(
                 if (!secondaryCaption.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = ObsidianBlack.copy(alpha = 0.76f),
-                        border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.55f)),
+                        color = EmeraldDeep.copy(alpha = 0.36f),
+                        border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth(0.9f)
                     ) {
                         Text(
@@ -802,6 +803,60 @@ private fun FullScreenNatureVideoEditStage(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                // In-overlay customization: Color, Font Size, Word-by-Word vs Full Ayah
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    OverlayWordColor.entries.forEach { opt ->
+                        val active = opt == wordColorOption
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (active) opt.color else EmeraldDeep.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, opt.color),
+                            modifier = Modifier.clickable { wordColorOption = opt }
+                        ) {
+                            Text(
+                                text = opt.labelAr,
+                                color = if (active) ObsidianBlack else opt.color,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = EmeraldDeep.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, BrightGold),
+                        modifier = Modifier.clickable { fontSizeOffset = (fontSizeOffset - 2).coerceAtLeast(-6) }
+                    ) {
+                        Text("أ-", color = BrightGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = EmeraldDeep.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, BrightGold),
+                        modifier = Modifier.clickable { fontSizeOffset = (fontSizeOffset + 2).coerceAtMost(10) }
+                    ) {
+                        Text("أ+", color = BrightGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (wordByWordMode) BrightGold else EmeraldDeep.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, BrightGold),
+                        modifier = Modifier.clickable { wordByWordMode = !wordByWordMode }
+                    ) {
+                        Text(
+                            text = if (wordByWordMode) "كلمة بكلمة" else "الآية كاملة",
+                            color = if (wordByWordMode) ObsidianBlack else BrightGold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }

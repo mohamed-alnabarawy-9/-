@@ -10,6 +10,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.model.DailySchedule
 import com.example.model.QuranBookmark
 import com.example.model.SavedItem
@@ -99,7 +101,7 @@ interface DailyScheduleDao {
         QuranBookmark::class,
         DailySchedule::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 @TypeConverters(RoomConverters::class)
@@ -113,13 +115,27 @@ abstract class AppRoomDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppRoomDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE user_profile ADD COLUMN locationTimeZoneId TEXT NOT NULL DEFAULT 'Africa/Cairo'")
+                db.execSQL("ALTER TABLE user_profile ADD COLUMN prayerCalcMethod TEXT NOT NULL DEFAULT 'EGYPTIAN_SURVEY'")
+                db.execSQL("ALTER TABLE user_profile ADD COLUMN prayerOffsetsCsv TEXT NOT NULL DEFAULT '0,0,0,0,0,0'")
+                db.execSQL("ALTER TABLE user_profile ADD COLUMN signedInEmail TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE user_profile ADD COLUMN signedInName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE user_profile ADD COLUMN quranReadMode TEXT NOT NULL DEFAULT 'FLEXIBLE_TEXT'")
+            }
+        }
+
         fun getInstance(context: Context): AppRoomDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppRoomDatabase::class.java,
                     "aldeen_alislami.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

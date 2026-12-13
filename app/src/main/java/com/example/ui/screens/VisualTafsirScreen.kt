@@ -96,8 +96,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.IslamicStaticCatalog
+import com.example.data.SoundEngine
 import com.example.model.QuranAyah
 import com.example.model.ReciterInfo
+import com.example.model.TafsirEntry
 import com.example.model.UserProfile
 import com.example.model.VisualTafsirMode
 import com.example.model.VisualTafsirScene
@@ -153,7 +155,10 @@ fun VisualTafsirScreen(
     ayahsForSurah: List<QuranAyah>,
     profile: UserProfile?,
     visualTafsirState: AiTaskState<List<VisualTafsirScene>>,
+    surahTafsirState: AiTaskState<List<TafsirEntry>>,
+    soundEngine: SoundEngine,
     onSelectSurah: (Int) -> Unit,
+    onLoadRealTafsir: (Int) -> Unit,
     onRequestVisualTafsir: (VisualTafsirMode, String, Int, Int?, List<QuranAyah>) -> Unit,
     onPlayRecitation: (QuranAyah, ReciterInfo) -> Unit,
     onSpeakNarrator: (String) -> Unit,
@@ -161,10 +166,15 @@ fun VisualTafsirScreen(
     onSaveTafsir: (String, String, String) -> Unit,
     onBack: () -> Unit
 ) {
+    var activePrimaryTab by remember { mutableIntStateOf(0) } // 0 = التفسير الميسّر الموثق, 1 = العرض المرئي التوضيحي
     var chosenMode by remember { mutableStateOf(VisualTafsirMode.FULL_SURAH) }
     var chosenSurahNumber by remember(initialSurahNumber) { mutableIntStateOf(initialSurahNumber) }
     var chosenAyahInput by remember(initialAyahNumber) { mutableStateOf(initialAyahNumber.toString()) }
     var showSurahModal by remember { mutableStateOf(false) }
+
+    LaunchedEffect(chosenSurahNumber) {
+        onLoadRealTafsir(chosenSurahNumber)
+    }
 
     // Video Player Engine State
     var activeSceneIdx by remember { mutableIntStateOf(0) }
@@ -297,6 +307,200 @@ fun VisualTafsirScreen(
                     .padding(horizontal = 10.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // Primary Mode Switcher: Real Tafsir vs Storyboard Cinema
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("التفسير الميسّر الموثق" to 0, "العرض المرئي التوضيحي" to 1).forEach { (label, idx) ->
+                        val active = activePrimaryTab == idx
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (active) RoyalGold else OnyxElevated,
+                            border = BorderStroke(1.2.dp, BrightGold),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { activePrimaryTab = idx }
+                                .testTag("tafsir_tab_$idx")
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (active) ObsidianBlack else IvoryText,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 11.dp, horizontal = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (activePrimaryTab == 0) {
+                    RoyalCard(borderColor = BrightGold) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "التفسير الميسّر الموثق — سورة ${surahMeta.nameAr}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = BrightGold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = OnyxElevated,
+                                border = BorderStroke(1.dp, RoyalGold),
+                                modifier = Modifier.clickable { showSurahModal = true }
+                            ) {
+                                Text(
+                                    text = "تغيير السورة",
+                                    color = BrightGold,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "المصدر: التفسير الميسّر — مجمع الملك فهد لطباعة المصحف الشريف (يعمل دون إنترنت للسور المحفوظة وبصورة فورية عبر الشبكة لباقي السور).",
+                            color = SoftChampagne,
+                            fontSize = 12.sp,
+                            lineHeight = 19.sp
+                        )
+                    }
+
+                    when (surahTafsirState) {
+                        AiTaskState.Loading -> {
+                            RoyalCard(borderColor = BrightGold) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text("جارٍ تحميل التفسير الميسّر لسورة ${surahMeta.nameAr}...", color = BrightGold)
+                                }
+                            }
+                        }
+                        is AiTaskState.Error -> {
+                            RoyalCard(borderColor = ErrorCrimson) {
+                                Text(surahTafsirState.message, color = ErrorCrimson)
+                            }
+                        }
+                        is AiTaskState.Success -> {
+                            val entries = surahTafsirState.data
+                            var selectedTafsirAyah by remember(entries, chosenSurahNumber) {
+                                mutableIntStateOf(entries.firstOrNull()?.ayahNumber ?: 1)
+                            }
+                            if (entries.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(entries.take(80)) { entry ->
+                                        val sel = entry.ayahNumber == selectedTafsirAyah
+                                        FilterChip(
+                                            selected = sel,
+                                            onClick = { selectedTafsirAyah = entry.ayahNumber },
+                                            label = { Text("آية ${entry.ayahNumber}", fontSize = 12.sp) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = RoyalGold,
+                                                selectedLabelColor = ObsidianBlack,
+                                                containerColor = OnyxSurface,
+                                                labelColor = IvoryText
+                                            )
+                                        )
+                                    }
+                                }
+                                val currentEntry = entries.firstOrNull { it.ayahNumber == selectedTafsirAyah } ?: entries.first()
+                                val matchingAyah = ayahsForSurah.firstOrNull {
+                                    it.surahNumber == chosenSurahNumber && it.ayahNumber == currentEntry.ayahNumber
+                                } ?: QuranAyah(
+                                    surahNumber = chosenSurahNumber,
+                                    surahName = surahMeta.nameAr,
+                                    ayahNumber = currentEntry.ayahNumber,
+                                    text = currentEntry.ayahText.ifBlank { "الآية ${currentEntry.ayahNumber}" },
+                                    page = surahMeta.startPage
+                                )
+
+                                RoyalCard(borderColor = BrightGold) {
+                                    Text(
+                                        text = "سورة ${surahMeta.nameAr} — الآية ${currentEntry.ayahNumber}",
+                                        color = BrightGold,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    if (matchingAyah.text.isNotBlank()) {
+                                        Text(
+                                            text = "${matchingAyah.text} ﴿${currentEntry.ayahNumber}﴾",
+                                            fontFamily = AmiriFontFamily,
+                                            fontSize = 20.sp,
+                                            lineHeight = 34.sp,
+                                            color = SoftChampagne
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                    }
+                                    Text(
+                                        text = currentEntry.tafsirText,
+                                        color = IvoryText,
+                                        fontSize = 15.sp,
+                                        lineHeight = 25.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "المصدر: ${currentEntry.sourceAr}",
+                                        color = MutedSandText,
+                                        fontSize = 11.5.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Royal3DButton(
+                                            text = "تلاوة الآية",
+                                            icon = Icons.Filled.PlayArrow,
+                                            goldPrimary = false,
+                                            onClick = { onPlayRecitation(matchingAyah, currentReciter) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Royal3DButton(
+                                            text = "حفظ التفسير",
+                                            icon = Icons.Filled.BookmarkAdd,
+                                            goldPrimary = true,
+                                            onClick = {
+                                                onSaveTafsir(
+                                                    "التفسير الميسّر: ${surahMeta.nameAr} (${currentEntry.ayahNumber})",
+                                                    "${matchingAyah.text}\n\n${currentEntry.tafsirText}",
+                                                    currentEntry.sourceAr
+                                                )
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+
+                                SynchronizedSpeechCard(
+                                    title = "استمع للتفسير الميسّر بصوت متزامن",
+                                    textToSpeak = currentEntry.tafsirText,
+                                    soundEngine = soundEngine
+                                )
+                            }
+                        }
+                        AiTaskState.Idle -> Unit
+                    }
+                } else {
+                    // Truthful educational framing for Storyboard Visual Tafsir
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = OnyxElevated,
+                        border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "تنويه علمي: العرض المرئي التوضيحي يقدّم مشاهد طبيعية ورمزية نورانية متسلسلة مع التفسير الصوتي الموثق للمساعدة على التدبر، ولا يدّعي تصوير أحداث تاريخية أو تمثيل أشخاص الأنبياء.",
+                            color = SoftChampagne,
+                            fontSize = 12.sp,
+                            lineHeight = 19.sp,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+
                 // 1. Video Setup & Scope Selection Studio
                 RoyalCard(borderColor = BrightGold) {
                     Text(
@@ -664,6 +868,7 @@ fun VisualTafsirScreen(
                         }
                     }
                 }
+                } // end activePrimaryTab == 1
                 Spacer(modifier = Modifier.height(10.dp))
             }
         }

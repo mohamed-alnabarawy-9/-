@@ -22,22 +22,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -61,11 +68,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
+import com.example.auth.GoogleUserSession
 import com.example.data.GitHubReleaseUpdate
 import com.example.data.GitHubUpdateManager
 import com.example.data.IslamicStaticCatalog
+import com.example.data.PrayerTimeCalculator
 import com.example.data.UpdateCheckResult
 import com.example.model.CityLocation
+import com.example.model.PrayerCalcMethod
 import com.example.model.QuranBookmark
 import com.example.model.QuranFontStyle
 import com.example.model.SavedItem
@@ -75,6 +85,7 @@ import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
 import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldCardElevated
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSandText
@@ -92,6 +103,13 @@ fun SettingsScreen(
     profile: UserProfile?,
     savedItems: List<SavedItem>,
     bookmarks: List<QuranBookmark>,
+    googleSession: GoogleUserSession? = null,
+    isAuthBusy: Boolean = false,
+    authNotice: String? = null,
+    onSignInGoogle: () -> Unit = {},
+    onSwitchGoogleAccount: () -> Unit = {},
+    onSignOutGoogle: () -> Unit = {},
+    onDismissAuthNotice: () -> Unit = {},
     onDeleteSavedItem: (String) -> Unit,
     onDeleteBookmark: (Int, Int) -> Unit,
     onOpenSurahAyah: (Int) -> Unit,
@@ -108,15 +126,21 @@ fun SettingsScreen(
     var selectedCity by remember(profile) {
         mutableStateOf(
             CityLocation(
-                cityAr = profile?.locationCity ?: "مكة المكرمة",
-                countryAr = profile?.locationCountry ?: "المملكة العربية السعودية",
-                lat = profile?.latitude ?: 21.4225,
-                lon = profile?.longitude ?: 39.8262,
-                timezoneOffsetHours = 3.0
+                cityAr = profile?.locationCity ?: "القاهرة",
+                countryAr = profile?.locationCountry ?: "جمهورية مصر العربية",
+                lat = profile?.latitude ?: 30.0444,
+                lon = profile?.longitude ?: 31.2357,
+                timezoneOffsetHours = 2.0,
+                governorateAr = profile?.locationCity ?: "القاهرة",
+                timeZoneId = profile?.locationTimeZoneId?.ifBlank { "Africa/Cairo" } ?: "Africa/Cairo"
             )
         )
     }
     var citySearch by remember { mutableStateOf("") }
+    var selectedGovFilter by remember { mutableStateOf<String>("الكل") }
+    var calcMethod by remember(profile) { mutableStateOf(PrayerCalcMethod.fromRaw(profile?.prayerCalcMethod)) }
+    var prayerOffsets by remember(profile) { mutableStateOf(PrayerTimeCalculator.parseOffsetsCsv(profile?.prayerOffsetsCsv)) }
+
     var notifyPrayer by remember(profile) { mutableStateOf(profile?.notifyPrayer ?: true) }
     var notifyDailyInfo by remember(profile) { mutableStateOf(profile?.notifyDailyInfo ?: true) }
     var notifyDhikr by remember(profile) { mutableStateOf(profile?.notifyDhikr ?: true) }
@@ -133,10 +157,25 @@ fun SettingsScreen(
     var updateStatusMsg by remember { mutableStateOf<String?>(null) }
     var updateStatusError by remember { mutableStateOf(false) }
 
-    val filteredCities = remember(citySearch) {
+    val govFilters = remember {
+        val egyptGovs = IslamicStaticCatalog.cities
+            .filter { it.countryAr == "جمهورية مصر العربية" && it.governorateAr.isNotBlank() }
+            .map { it.governorateAr }
+            .distinct()
+        listOf("الكل", "مدن عربية وعالمية") + egyptGovs
+    }
+
+    val filteredCities = remember(citySearch, selectedGovFilter) {
         val q = citySearch.trim()
-        if (q.isEmpty()) IslamicStaticCatalog.cities
-        else IslamicStaticCatalog.cities.filter { it.cityAr.contains(q) || it.countryAr.contains(q) }
+        val byGov = when (selectedGovFilter) {
+            "الكل" -> IslamicStaticCatalog.cities
+            "مدن عربية وعالمية" -> IslamicStaticCatalog.cities.filter { it.countryAr != "جمهورية مصر العربية" }
+            else -> IslamicStaticCatalog.cities.filter { it.governorateAr == selectedGovFilter }
+        }
+        if (q.isEmpty()) byGov
+        else byGov.filter {
+            it.cityAr.contains(q) || it.countryAr.contains(q) || it.governorateAr.contains(q)
+        }
     }
 
     val notificationLauncher = rememberLauncherForActivityResult(
@@ -149,20 +188,25 @@ fun SettingsScreen(
         if (granted) {
             LocationServices.getFusedLocationProviderClient(context).lastLocation.addOnSuccessListener { loc ->
                 if (loc != null) {
-                    var city = "موقعي الحالي"
-                    var country = ""
+                    var geocodedCity: String? = null
+                    var geocodedCountry: String? = null
                     try {
                         @Suppress("DEPRECATION")
                         val addr = Geocoder(context, Locale("ar")).getFromLocation(loc.latitude, loc.longitude, 1)
                         if (!addr.isNullOrEmpty()) {
-                            city = addr[0].locality ?: addr[0].adminArea ?: city
-                            country = addr[0].countryName ?: ""
+                            geocodedCity = addr[0].locality ?: addr[0].adminArea
+                            geocodedCountry = addr[0].countryName
                         }
                     } catch (_: Exception) {
                     }
-                    val tz = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 3600000.0
-                    selectedCity = CityLocation(city, country, loc.latitude, loc.longitude, tz)
-                    gpsMsg = "تم تحديث الإحداثيات: $city"
+                    val resolved = PrayerTimeCalculator.resolveCityFromCoordinates(
+                        latitude = loc.latitude,
+                        longitude = loc.longitude,
+                        geocodedCity = geocodedCity,
+                        geocodedCountry = geocodedCountry
+                    )
+                    selectedCity = resolved
+                    gpsMsg = "تم تحديث الإحداثيات: ${resolved.cityAr}"
                 } else {
                     gpsMsg = "تعذّر جلب الموقع، اختر من القائمة."
                 }
@@ -203,8 +247,86 @@ fun SettingsScreen(
                                 )
                             )
                             Text(
-                                text = "تخصيص كامل للهوية، القراء، المحفوظات وعلامات المصحف، والتحديث المباشر",
+                                text = "تخصيص كامل للهوية، حساب جوجل الاختياري، المحافظات والمواقيت، والقراء والمحفوظات",
                                 style = MaterialTheme.typography.bodyMedium.copy(color = SoftChampagne, fontSize = 12.sp)
+                            )
+                        }
+                    }
+                }
+
+                // Optional Non-Blocking Google Account Management Card
+                RoyalCard(borderColor = RoyalGold) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.AccountCircle, contentDescription = null, tint = BrightGold, modifier = Modifier.size(24.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text("حساب جوجل (اختياري بالكامل)", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                            Text(
+                                text = "لا يؤثر عدم تسجيل الدخول على أي ميزة من القرآن أو الأذكار أو المواقيت أو الدروس.",
+                                color = MutedSandText,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    if (googleSession != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = EmeraldCardElevated,
+                            border = BorderStroke(1.dp, EmeraldBright),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(googleSession.displayName, color = BrightGold, fontWeight = FontWeight.Bold)
+                                Text(googleSession.email, color = SoftChampagne, fontSize = 12.5.sp)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Royal3DButton(
+                                text = "تبديل الحساب",
+                                icon = Icons.Filled.SwapHoriz,
+                                goldPrimary = false,
+                                enabled = !isAuthBusy,
+                                testTag = "settings_switch_google_button",
+                                onClick = onSwitchGoogleAccount,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Royal3DButton(
+                                text = "تسجيل الخروج",
+                                icon = Icons.AutoMirrored.Filled.Logout,
+                                goldPrimary = false,
+                                enabled = !isAuthBusy,
+                                testTag = "settings_signout_google_button",
+                                onClick = onSignOutGoogle,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    } else {
+                        Royal3DButton(
+                            text = if (isAuthBusy) "جارٍ التحقق من حساب جوجل..." else "تسجيل الدخول بجوجل (اختياري)",
+                            icon = Icons.Filled.AccountCircle,
+                            goldPrimary = true,
+                            enabled = !isAuthBusy,
+                            testTag = "settings_signin_google_button",
+                            onClick = onSignInGoogle,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (authNotice != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = OnyxSurface,
+                            border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth().clickable { onDismissAuthNotice() }
+                        ) {
+                            Text(
+                                text = "$authNotice (اضغط للإغلاق)",
+                                color = SoftChampagne,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                modifier = Modifier.padding(10.dp)
                             )
                         }
                     }
@@ -258,14 +380,19 @@ fun SettingsScreen(
                     }
                 }
 
-                // Geographic Location
+                // Geographic Location (27 Egyptian Governorates + DST + Calculation Method + ±30m Offsets)
                 RoyalCard {
-                    Text("الموقع الجغرافي لمواقيت الصلاة", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                    Text("الموقع الجغرافي وحساب مواقيت الصلاة", style = MaterialTheme.typography.titleMedium, color = BrightGold)
                     Spacer(modifier = Modifier.height(4.dp))
+                    val effectiveTz = selectedCity.timeZoneId.ifBlank { profile?.locationTimeZoneId ?: "Africa/Cairo" }
+                    val utcLabel = remember(selectedCity, effectiveTz) {
+                        PrayerTimeCalculator.effectiveUtcOffsetLabel(selectedCity.lat, selectedCity.lon, effectiveTz)
+                    }
                     Text(
-                        text = "الحالي: ${selectedCity.cityAr} (${selectedCity.countryAr})",
+                        text = "الحالي: ${selectedCity.cityAr} (${selectedCity.governorateAr.ifBlank { selectedCity.countryAr }}) • $utcLabel",
                         color = SoftChampagne,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Royal3DButton(
@@ -283,10 +410,10 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = citySearch,
                         onValueChange = { citySearch = it },
-                        label = { Text("ابحث عن مدينة...") },
+                        label = { Text("ابحث عن محافظة أو مركز أو مدينة...") },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = RoyalGold) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().testTag("settings_city_search"),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = RoyalGold,
                             unfocusedBorderColor = DeepBronzeGold,
@@ -297,8 +424,25 @@ fun SettingsScreen(
                         )
                     )
                     Spacer(modifier = Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(govFilters) { gov ->
+                            val chosenGov = selectedGovFilter == gov
+                            FilterChip(
+                                selected = chosenGov,
+                                onClick = { selectedGovFilter = gov },
+                                label = { Text(gov, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = RoyalGold,
+                                    selectedLabelColor = ObsidianBlack,
+                                    containerColor = OnyxSurface,
+                                    labelColor = IvoryText
+                                )
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
                     LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 150.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(filteredCities) { c ->
@@ -314,8 +458,81 @@ fun SettingsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("${c.cityAr} — ${c.countryAr}", color = if (chosen) BrightGold else IvoryText)
+                                    val sub = if (c.governorateAr.isNotBlank() && c.governorateAr != c.cityAr) " (${c.governorateAr})" else ""
+                                    Text("${c.cityAr}$sub — ${c.countryAr}", color = if (chosen) BrightGold else IvoryText, modifier = Modifier.weight(1f))
                                     if (chosen) Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = BrightGold, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("طريقة الحساب الفلكي:", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PrayerCalcMethod.entries.forEach { method ->
+                            val active = calcMethod == method
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (active) RoyalGold.copy(alpha = 0.22f) else OnyxSurface,
+                                border = BorderStroke(1.dp, if (active) BrightGold else DeepBronzeGold.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth().clickable { calcMethod = method }
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(method.labelAr, color = if (active) BrightGold else IvoryText, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text(method.disclaimerAr, color = MutedSandText, fontSize = 11.sp, lineHeight = 16.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("تعديل يدوي لدقائق كل صلاة (±30 دقيقة):", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val prayerLabels = listOf("الفجر", "الشروق", "الظهر", "العصر", "المغرب", "العشاء")
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        prayerLabels.forEachIndexed { idx, pLabel ->
+                            val off = prayerOffsets.getOrElse(idx) { 0 }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = OnyxSurface,
+                                border = BorderStroke(0.8.dp, DeepBronzeGold.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(pLabel, color = IvoryText, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = {
+                                                prayerOffsets = prayerOffsets.toMutableList().also {
+                                                    it[idx] = (off - 1).coerceIn(-30, 30)
+                                                }
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Remove, contentDescription = "إنقاص دقيقة $pLabel", tint = BrightGold)
+                                        }
+                                        Text(
+                                            text = if (off > 0) "+$off د" else "$off د",
+                                            color = if (off == 0) MutedSandText else BrightGold,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp)
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                prayerOffsets = prayerOffsets.toMutableList().also {
+                                                    it[idx] = (off + 1).coerceIn(-30, 30)
+                                                }
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Add, contentDescription = "زيادة دقيقة $pLabel", tint = BrightGold)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -532,6 +749,9 @@ fun SettingsScreen(
                                 locationCountry = selectedCity.countryAr,
                                 latitude = selectedCity.lat,
                                 longitude = selectedCity.lon,
+                                locationTimeZoneId = selectedCity.timeZoneId.ifBlank { base.locationTimeZoneId.ifBlank { "Africa/Cairo" } },
+                                prayerCalcMethod = calcMethod.name,
+                                prayerOffsetsCsv = PrayerTimeCalculator.formatOffsetsCsv(prayerOffsets),
                                 notifyPrayer = notifyPrayer,
                                 notifyDailyInfo = notifyDailyInfo,
                                 notifyDhikr = notifyDhikr,
