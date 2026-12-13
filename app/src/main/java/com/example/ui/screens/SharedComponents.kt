@@ -719,7 +719,6 @@ fun OrnateParchmentCard(
 @Composable
 fun EmeraldSectionBottomBar(
     onHome: () -> Unit,
-    onSaved: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -740,11 +739,6 @@ fun EmeraldSectionBottomBar(
         ) {
             IconButton(onClick = onHome, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Filled.Home, contentDescription = "الرئيسية", tint = BrightGold, modifier = Modifier.size(26.dp))
-            }
-            if (onSaved != null) {
-                IconButton(onClick = onSaved, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Filled.Bookmark, contentDescription = "المحفوظات", tint = RoyalGold, modifier = Modifier.size(25.dp))
-                }
             }
             if (onSettings != null) {
                 IconButton(onClick = onSettings, modifier = Modifier.size(48.dp)) {

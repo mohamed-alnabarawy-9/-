@@ -60,13 +60,20 @@ object IslamicStaticCatalog {
     )
 
     val reciters: List<ReciterInfo> = listOf(
-        ReciterInfo("minshawi", "الشيخ محمد صديق المنشاوي", "مصر", "ترتيل خاشع مؤثر", "Minshawy_Murattal_128kbps"),
-        ReciterInfo("tablawi", "الشيخ محمد محمود الطبلاوي", "مصر", "أداء أصيل رخيم", "Mohammad_al_Tablaway_128kbps"),
+        ReciterInfo("minshawi", "الشيخ محمد صديق المنشاوي (مرتل)", "مصر", "ترتيل خاشع مؤثر", "Minshawy_Murattal_128kbps"),
+        ReciterInfo("minshawi_mujawwad", "الشيخ محمد صديق المنشاوي (مجود)", "مصر", "تجويد مصري أصيل نادر", "Minshawy_Mujawwad_192kbps"),
+        ReciterInfo("abdulbasit", "الشيخ عبد الباسط عبد الصمد (مرتل)", "مصر", "صوت مكي مهيب نقي", "Abdul_Basit_Murattal_192kbps"),
+        ReciterInfo("abdulbasit_mujawwad", "الشيخ عبد الباسط عبد الصمد (مجود)", "مصر", "تجويد حنجرة ذهبية خالدة", "Abdul_Basit_Mujawwad_128kbps"),
+        ReciterInfo("husary", "الشيخ محمود خليل الحصري (مرتل)", "مصر", "شيخ المقارئ المصرية المتقن", "Husary_128kbps"),
+        ReciterInfo("husary_mujawwad", "الشيخ محمود خليل الحصري (مجود)", "مصر", "تجويد دقيق بالمخارج والأحكام", "Husary_128kbps_Mujawwad"),
+        ReciterInfo("husary_muallim", "الشيخ محمود خليل الحصري (المعلم)", "مصر", "المصحف المعلم للتعليم والحفظ", "Husary_Muallim_128kbps"),
+        ReciterInfo("mustafa_ismail", "الشيخ مصطفى إسماعيل", "مصر", "سلطان القراء وأستاذ المقامات", "Mustafa_Ismail_48kbps"),
+        ReciterInfo("banna", "الشيخ محمود علي البنا", "مصر", "صوت دافئ رخيم مليء بالسكينة", "Mahmoud_Ali_Al-Banna_32kbps"),
+        ReciterInfo("tablawi", "الشيخ محمد محمود الطبلاوي", "مصر", "أداء مصري أصيل وقوة نفس", "Mohammad_al_Tablaway_128kbps"),
+        ReciterInfo("neana", "الشيخ أحمد نعينع", "مصر", "أداء مصري عذب متزن", "Ahmed_Neana_128kbps"),
         ReciterInfo("dossari", "الشيخ ياسر الدوسري", "السعودية", "إمام الحرم المكي", "Yasser_Ad-Dussary_128kbps"),
         ReciterInfo("alijaber", "الشيخ علي جابر", "السعودية", "تلاوة حجازية خالدة", "Ali_Jaber_64kbps"),
         ReciterInfo("luhaydan", "الشيخ محمد اللحيدان", "السعودية", "نبرة حزينة مؤثرة", "Muhammad_Al_Luhaydan_128kbps"),
-        ReciterInfo("husary", "الشيخ محمود خليل الحصري", "مصر", "تجويد متقن واضح", "Husary_128kbps"),
-        ReciterInfo("abdulbasit", "الشيخ عبد الباسط عبد الصمد", "مصر", "ترتيل وتجويد مهيب", "Abdul_Basit_Murattal_192kbps"),
         ReciterInfo("alafasy", "الشيخ مشاري راشد العفاسي", "الكويت", "صوت ندي عذب", "Alafasy_128kbps"),
         ReciterInfo("muaiqly", "الشيخ ماهر المعيقلي", "السعودية", "إمام الحرم المكي", "MaherAlMuaiqly128kbps"),
         ReciterInfo("shuraim", "الشيخ سعود الشريم", "السعودية", "قراءة سريعة واضحة", "Saood_ash-Shuraym_128kbps")

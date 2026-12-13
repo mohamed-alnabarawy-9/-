@@ -29,10 +29,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -48,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,15 +59,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
+import com.example.data.GitHubReleaseUpdate
+import com.example.data.GitHubUpdateManager
 import com.example.data.IslamicStaticCatalog
+import com.example.data.UpdateCheckResult
 import com.example.model.CityLocation
+import com.example.model.QuranBookmark
 import com.example.model.QuranFontStyle
+import com.example.model.SavedItem
 import com.example.model.UserGender
 import com.example.model.UserProfile
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSandText
 import com.example.ui.theme.ObsidianBlack
@@ -72,16 +83,25 @@ import com.example.ui.theme.OnyxSurface
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.SoftChampagne
 import com.google.android.gms.location.LocationServices
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @SuppressLint("MissingPermission")
 @Composable
 fun SettingsScreen(
     profile: UserProfile?,
+    savedItems: List<SavedItem>,
+    bookmarks: List<QuranBookmark>,
+    onDeleteSavedItem: (String) -> Unit,
+    onDeleteBookmark: (Int, Int) -> Unit,
+    onOpenSurahAyah: (Int) -> Unit,
+    onSpeakText: (String) -> Unit,
+    onPromptGitHubUpdate: (GitHubReleaseUpdate) -> Unit,
     onSaveProfile: (UserProfile) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     var displayName by remember(profile) { mutableStateOf(profile?.displayName ?: "") }
     var gender by remember(profile) { mutableStateOf(UserGender.fromRaw(profile?.gender)) }
@@ -105,6 +125,13 @@ fun SettingsScreen(
     var fontStyle by remember(profile) { mutableStateOf(QuranFontStyle.fromRaw(profile?.quranFontStyle)) }
     var fontSizeSp by remember(profile) { mutableIntStateOf((profile?.quranFontSizeSp ?: 22L).toInt()) }
     var gpsMsg by remember { mutableStateOf<String?>(null) }
+
+    // GitHub Direct Update preferences
+    var repoSlug by remember { mutableStateOf(GitHubUpdateManager.getRepoSlug(context)) }
+    var autoCheckGitHub by remember { mutableStateOf(GitHubUpdateManager.isAutoCheckEnabled(context)) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusMsg by remember { mutableStateOf<String?>(null) }
+    var updateStatusError by remember { mutableStateOf(false) }
 
     val filteredCities = remember(citySearch) {
         val q = citySearch.trim()
@@ -149,7 +176,7 @@ fun SettingsScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             DistinctSectionTopBar(
                 title = "إعدادات النبراوي",
-                subtitle = "الهوية والقراءة والمواقيت",
+                subtitle = "الهوية والقراءة والمحفوظات والتحديثات",
                 accentColor = BrightGold,
                 onBack = onBack
             )
@@ -176,12 +203,22 @@ fun SettingsScreen(
                                 )
                             )
                             Text(
-                                text = "تخصيص كامل للهوية، الصوت الطبيعي، الموقع الجغرافي، والموافقات",
+                                text = "تخصيص كامل للهوية، القراء، المحفوظات وعلامات المصحف، والتحديث المباشر",
                                 style = MaterialTheme.typography.bodyMedium.copy(color = SoftChampagne, fontSize = 12.sp)
                             )
                         }
                     }
                 }
+
+                // Saved Items & Quran Bookmarks Management (moved into Settings!)
+                SavedVaultSettingsPanel(
+                    savedItems = savedItems,
+                    bookmarks = bookmarks,
+                    onDeleteSavedItem = onDeleteSavedItem,
+                    onDeleteBookmark = onDeleteBookmark,
+                    onOpenSurahAyah = onOpenSurahAyah,
+                    onSpeakText = onSpeakText
+                )
 
                 // Identity & Gender
                 RoyalCard {
@@ -312,10 +349,10 @@ fun SettingsScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text("القارئ المفضل:", color = MutedSandText, fontSize = 13.sp)
+                    Text("القارئ المفضل (نخبة قراء مصر والعالم الإسلامي):", color = MutedSandText, fontSize = 13.sp)
                     Spacer(modifier = Modifier.height(6.dp))
                     LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 150.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 190.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(IslamicStaticCatalog.reciters) { r ->
@@ -376,11 +413,116 @@ fun SettingsScreen(
                     )
                 }
 
+                // Direct GitHub Releases Auto-Updater Section
+                RoyalCard(borderColor = BrightGold) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.CloudDownload, contentDescription = null, tint = BrightGold)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = "التحديث المباشر من جيت هوب (GitHub)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = BrightGold,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "الإصدار الحالي المثبّت: v${BuildConfig.VERSION_NAME}",
+                                color = SoftChampagne,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = repoSlug,
+                        onValueChange = { repoSlug = it },
+                        label = { Text("مستودع جيت هوب (مثال: username/aldeen-app)") },
+                        placeholder = { Text("https://github.com/owner/repo أو owner/repo", color = MutedSandText) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_github_repo_input"),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = BrightGold,
+                            unfocusedBorderColor = DeepBronzeGold,
+                            focusedTextColor = IvoryText,
+                            unfocusedTextColor = IvoryText,
+                            focusedLabelColor = BrightGold,
+                            unfocusedLabelColor = MutedSandText
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    ConsentSwitchRow(
+                        title = "فحص التحديثات تلقائياً عند فتح التطبيق",
+                        subtitle = "يسألك التطبيق مباشرة عند توفر إصدار جديد على جيت هوب لتحديثه دون حذف التطبيق",
+                        checked = autoCheckGitHub,
+                        onCheckedChange = { enabled ->
+                            autoCheckGitHub = enabled
+                            GitHubUpdateManager.setAutoCheckEnabled(context, enabled)
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Royal3DButton(
+                        text = if (isCheckingUpdate) "جارٍ فحص إصدارات جيت هوب..." else "فحص وتحديث التطبيق من جيت هوب",
+                        icon = Icons.Filled.CloudDownload,
+                        enabled = !isCheckingUpdate,
+                        goldPrimary = false,
+                        testTag = "settings_check_github_update_button",
+                        onClick = {
+                            val normalized = GitHubUpdateManager.setRepoSlug(context, repoSlug)
+                            repoSlug = normalized
+                            isCheckingUpdate = true
+                            updateStatusMsg = null
+                            updateStatusError = false
+                            scope.launch {
+                                when (val res = GitHubUpdateManager.checkLatestRelease(context, normalized)) {
+                                    is UpdateCheckResult.UpdateAvailable -> {
+                                        updateStatusMsg = "يوجد إصدار جديد متاح: ${res.release.tagName}"
+                                        updateStatusError = false
+                                        onPromptGitHubUpdate(res.release)
+                                    }
+                                    is UpdateCheckResult.UpToDate -> {
+                                        updateStatusMsg = res.latestTag?.let {
+                                            "أنت تستخدم أحدث إصدار بالفعل ($it)."
+                                        } ?: "لا توجد إصدارات أحدث من الإصدار الحالي (${res.currentVersion})."
+                                        updateStatusError = false
+                                    }
+                                    UpdateCheckResult.RepoNotConfigured -> {
+                                        updateStatusMsg = "يرجى إدخال اسم المستودع أولاً بصيغة: owner/repo"
+                                        updateStatusError = true
+                                    }
+                                    is UpdateCheckResult.Error -> {
+                                        updateStatusMsg = res.messageAr
+                                        updateStatusError = true
+                                    }
+                                }
+                                isCheckingUpdate = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (isCheckingUpdate) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
+                    }
+                    if (updateStatusMsg != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = updateStatusMsg.orEmpty(),
+                            color = if (updateStatusError) ErrorCrimson else EmeraldBright,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
                 Royal3DButton(
                     text = "حفظ جميع تعديلات النبراوي",
                     icon = Icons.Filled.Save,
                     testTag = "settings_save_button",
                     onClick = {
+                        repoSlug = GitHubUpdateManager.setRepoSlug(context, repoSlug)
+                        GitHubUpdateManager.setAutoCheckEnabled(context, autoCheckGitHub)
                         val base = profile ?: UserProfile()
                         onSaveProfile(
                             base.copy(

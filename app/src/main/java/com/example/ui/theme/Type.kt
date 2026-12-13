@@ -24,6 +24,16 @@ val TajawalFontFamily = FontFamily(
     Font(R.font.tajawal, FontWeight.Bold)
 )
 
+val ArefRuqaaFontFamily = FontFamily(
+    Font(R.font.aref_ruqaa, FontWeight.Normal),
+    Font(R.font.aref_ruqaa, FontWeight.Bold)
+)
+
+val ReemKufiFontFamily = FontFamily(
+    Font(R.font.reem_kufi, FontWeight.Normal),
+    Font(R.font.reem_kufi, FontWeight.Bold)
+)
+
 val AppTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = AmiriFontFamily,

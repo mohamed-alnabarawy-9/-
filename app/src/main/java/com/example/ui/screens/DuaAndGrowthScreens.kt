@@ -98,7 +98,6 @@ fun DuaScreen(
     onSpeakDua: (String) -> Unit,
     onSaveDua: (String, String, String) -> Unit,
     onBack: () -> Unit,
-    onOpenSaved: () -> Unit = {},
     onOpenSettings: () -> Unit = {}
 ) {
     var needInput by remember { mutableStateOf("") }
@@ -333,7 +332,6 @@ fun DuaScreen(
 
             EmeraldSectionBottomBar(
                 onHome = onBack,
-                onSaved = onOpenSaved,
                 onSettings = onOpenSettings
             )
         }

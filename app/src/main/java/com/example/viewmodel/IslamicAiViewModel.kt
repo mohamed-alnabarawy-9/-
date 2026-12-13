@@ -47,6 +47,19 @@ class IslamicAiViewModel(
         const val OUT_OF_SCOPE_MSG = "هذا السؤال غير مرتبط بالدين الإسلامي. يرجى سؤال سؤال آخر."
     }
 
+    private fun friendlyAiError(e: Exception, fallbackArabic: String): String {
+        val raw = e.message.orEmpty().lowercase()
+        return when {
+            "app check" in raw || "attestation" in raw || "recaptcha" in raw ->
+                "تعذّر التحقق التلقائي من الجلسة حالياً، يُرجى التأكد من اتصال الإنترنت وتحديث خدمات Google Play ثم المحاولة مجدداً."
+            "network" in raw || "unable to resolve host" in raw || "connect" in raw ->
+                "يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى."
+            "quota" in raw || "429" in raw || "overloaded" in raw ->
+                "الخدمة مزدحمة مؤقتاً، انتظر لحظات ثم أعد المحاولة."
+            else -> fallbackArabic
+        }
+    }
+
     // 1. Sheikh Chat
     private val _sheikhMessages = MutableStateFlow<List<SheikhChatMessage>>(
         listOf(
@@ -92,7 +105,7 @@ class IslamicAiViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Sheikh error", e)
-                _sheikhError.value = e.localizedMessage ?: "حدث خطأ أثناء الاتصال بخدمة الذكاء الاصطناعي."
+                _sheikhError.value = friendlyAiError(e, "حدث خطأ أثناء الاتصال بخدمة الشيخ، يُرجى المحاولة مجدداً.")
                 _sheikhMessages.value = _sheikhMessages.value.filterNot { it.id == botId }
             } finally {
                 _isSheikhStreaming.value = false
@@ -134,7 +147,7 @@ class IslamicAiViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Visual tafsir error", e)
-                _visualTafsirState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر إنشاء فيديو التفسير المرئي.")
+                _visualTafsirState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر إنشاء فيديو التفسير المرئي."))
             }
         }
     }
@@ -157,7 +170,7 @@ class IslamicAiViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Concept check error", e)
-                _conceptCheckState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر التحقق من المفهوم.")
+                _conceptCheckState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر التحقق من المفهوم."))
             }
         }
     }
@@ -199,7 +212,7 @@ class IslamicAiViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Daily facts AI error", e)
-                _dailyFactsAiState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر تحديث المعلومات اليومية.")
+                _dailyFactsAiState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر تحديث المعلومات اليومية."))
             }
         }
     }
@@ -226,7 +239,7 @@ class IslamicAiViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Hadith AI error", e)
-                _hadithAiState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر جلب الأحاديث.")
+                _hadithAiState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر جلب الأحاديث."))
             }
         }
     }
@@ -256,7 +269,7 @@ class IslamicAiViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Dua error", e)
-                _duaResultState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر ترشيح الأدعية.")
+                _duaResultState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر ترشيح الأدعية."))
             }
         }
     }
@@ -274,7 +287,7 @@ class IslamicAiViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Dua timing error", e)
-                _duaTimingState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر جلب أوقات الدعاء المستحبة.")
+                _duaTimingState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر جلب أوقات الدعاء المستحبة."))
             }
         }
     }
@@ -304,7 +317,7 @@ class IslamicAiViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Questions error", e)
-                _clarifyingQuestionsState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر توليد الأسئلة.")
+                _clarifyingQuestionsState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر توليد الأسئلة."))
             }
         }
     }
@@ -334,7 +347,7 @@ class IslamicAiViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Schedule error", e)
-                _generatedScheduleState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر إنشاء الجدول.")
+                _generatedScheduleState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر إنشاء الجدول."))
             }
         }
     }
@@ -356,7 +369,7 @@ class IslamicAiViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Prayer speech error", e)
-                _prayerBenefitState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر توليد الشرح الصوتي.")
+                _prayerBenefitState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر توليد الشرح الصوتي."))
             }
         }
     }
@@ -403,7 +416,7 @@ class IslamicAiViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Recitation evaluation error", e)
-                _recitationTestState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر تقييم التسميع.")
+                _recitationTestState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر تقييم التسميع."))
             }
         }
     }
@@ -450,7 +463,7 @@ class IslamicAiViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Voice quality evaluation error", e)
-                _voiceQualityState.value = AiTaskState.Error(e.localizedMessage ?: "تعذّر تقييم الصوت والجودة.")
+                _voiceQualityState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر تقييم الصوت والجودة."))
             }
         }
     }

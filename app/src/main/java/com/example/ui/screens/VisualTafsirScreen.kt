@@ -94,8 +94,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.IslamicStaticCatalog
 import com.example.model.QuranAyah
@@ -174,6 +172,7 @@ fun VisualTafsirScreen(
     var isPlaying by remember { mutableStateOf(false) }
     var audioTrack by remember { mutableStateOf(TafsirAudioTrack.NARRATOR) }
     var isFullscreen by remember { mutableStateOf(false) }
+    var isLandscapeGateReady by remember { mutableStateOf(false) }
 
     val surahMeta = remember(chosenSurahNumber) {
         IslamicStaticCatalog.surahs.firstOrNull { it.number == chosenSurahNumber }
@@ -568,7 +567,11 @@ fun VisualTafsirScreen(
                                 val nextOrd = (audioTrack.ordinal + 1) % TafsirAudioTrack.entries.size
                                 audioTrack = TafsirAudioTrack.entries[nextOrd]
                             },
-                            onEnterFullscreen = { isFullscreen = true },
+                            onEnterFullscreen = {
+                                isPlaying = false
+                                onStopAudio()
+                                isFullscreen = true
+                            },
                             onSpeakSummary = { onSpeakNarrator(scene.narrationScript.ifBlank { scene.tafsirSummary }) },
                             onSaveScene = {
                                 onSaveTafsir(
@@ -577,6 +580,19 @@ fun VisualTafsirScreen(
                                     "التفسير المرئي — سورة ${surahMeta.nameAr}"
                                 )
                             }
+                        )
+
+                        Royal3DButton(
+                            text = "تشغيل التفسير بالوضع الأفقي (مشهد الطبيعة الكامل)",
+                            icon = Icons.Filled.Fullscreen,
+                            goldPrimary = true,
+                            testTag = "tafsir_landscape_edit_button",
+                            onClick = {
+                                isPlaying = false
+                                onStopAudio()
+                                isFullscreen = true
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         )
 
                         // Interactive Video Storyboard Chapters
@@ -653,95 +669,77 @@ fun VisualTafsirScreen(
         }
     }
 
-    // Fullscreen Video Cinema Dialog
+    // Fullscreen Landscape Nature Video Edit Cinema (same Fade Out/In + Gate + Ornate Font experience)
     if (isFullscreen && scenes.isNotEmpty()) {
         val safeIdx = activeSceneIdx.coerceIn(0, scenes.lastIndex)
         val scene = scenes[safeIdx]
-        Dialog(
-            onDismissRequest = { isFullscreen = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(ObsidianBlack)
-                    .padding(12.dp)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "سورة ${surahMeta.nameAr} • ${scene.sceneTitle}",
-                            color = BrightGold,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = { isFullscreen = false }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Filled.Close, contentDescription = "إغلاق ملء الشاشة", tint = IvoryText)
-                        }
-                    }
-
-                    AnimatedCinemaViewport(
-                        scene = scene,
-                        sceneProgress = (sceneElapsedSec / scene.durationSeconds.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f),
-                        isPlaying = isPlaying,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp)
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = {
-                                if (safeIdx > 0) {
-                                    activeSceneIdx = safeIdx - 1
-                                    sceneElapsedSec = 0f
-                                }
-                            }
-                        ) {
-                            Icon(Icons.Filled.SkipPrevious, contentDescription = "المشهد السابق", tint = BrightGold, modifier = Modifier.size(32.dp))
-                        }
-                        IconButton(
-                            onClick = { isPlaying = !isPlaying },
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(RoyalGold)
-                        ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (isPlaying) "إيقاف مؤقت" else "تشغيل",
-                                tint = ObsidianBlack,
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                if (safeIdx < scenes.lastIndex) {
-                                    activeSceneIdx = safeIdx + 1
-                                    sceneElapsedSec = 0f
-                                }
-                            }
-                        ) {
-                            Icon(Icons.Filled.SkipNext, contentDescription = "المشهد التالي", tint = BrightGold, modifier = Modifier.size(32.dp))
-                        }
-                    }
-                }
+        val sceneProg = (sceneElapsedSec / scene.durationSeconds.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+        val sceneTextForEdit = buildString {
+            if (scene.ayahArabicText.isNotBlank()) {
+                append(scene.ayahArabicText)
+                append(" ")
             }
-        }
+            if (scene.tafsirSummary.isNotBlank()) {
+                append("— ")
+                append(scene.tafsirSummary)
+            }
+        }.trim()
+
+        CinematicLandscapeVideoEditOverlay(
+            headerTitle = "التفسير المرئي • سورة ${surahMeta.nameAr}",
+            sceneIndexBadge = "مشهد ${safeIdx + 1} من ${scenes.size} (${scene.ayahRange})",
+            currentArabicText = sceneTextForEdit.ifBlank { scene.sceneTitle },
+            secondaryCaption = scene.narrationScript.ifBlank { scene.sceneTitle },
+            progress = sceneProg,
+            isPlaying = isPlaying,
+            sceneStepIndex = safeIdx,
+            preferredBackdropRes = when (scene.backdropMood) {
+                "DAWN_SKY" -> R.drawable.img_nature_dawn_sky
+                "SEA" -> R.drawable.img_nature_sea_horizon
+                "VALLEY" -> R.drawable.img_nature_valley_waterfall
+                "MOUNTAINS" -> R.drawable.img_nature_mountains_sunrise
+                else -> null
+            },
+            reciters = IslamicStaticCatalog.reciters,
+            selectedReciter = currentReciter,
+            onSelectReciter = null,
+            onTogglePlay = {
+                if (isLandscapeGateReady) {
+                    if (!isPlaying && safeIdx == scenes.lastIndex && sceneElapsedSec >= scene.durationSeconds - 0.2f) {
+                        activeSceneIdx = 0
+                        sceneElapsedSec = 0f
+                    }
+                    isPlaying = !isPlaying
+                }
+            },
+            onPrevious = if (safeIdx > 0) {
+                {
+                    activeSceneIdx = safeIdx - 1
+                    sceneElapsedSec = 0f
+                }
+            } else null,
+            onNext = if (safeIdx < scenes.lastIndex) {
+                {
+                    activeSceneIdx = safeIdx + 1
+                    sceneElapsedSec = 0f
+                }
+            } else null,
+            onLandscapeGateStateChanged = { ready ->
+                isLandscapeGateReady = ready
+                if (ready) {
+                    isPlaying = true
+                } else {
+                    isPlaying = false
+                    onStopAudio()
+                }
+            },
+            onDismiss = {
+                isFullscreen = false
+                isLandscapeGateReady = false
+                isPlaying = false
+                onStopAudio()
+            }
+        )
     }
 
     // All 114 Surahs Picker Bottom Sheet

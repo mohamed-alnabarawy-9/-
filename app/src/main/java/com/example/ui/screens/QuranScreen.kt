@@ -178,10 +178,16 @@ fun QuranScreen(
     isSurahLoading: Boolean,
     bookmarks: List<QuranBookmark>,
     playingAyahKey: String?,
+    audioProgress: Float = 0f,
+    isAudioStreaming: Boolean = false,
     onSelectSurah: (Int) -> Unit,
     onUpdateDisplayPrefs: (QuranFontStyle?, Int?, String?) -> Unit,
     onBookmarkAyah: (QuranAyah, HighlightColor) -> Unit,
     onPlayAyah: (QuranAyah, ReciterInfo, Boolean) -> Unit,
+    onStartFullSurah: (ReciterInfo, Int) -> Unit,
+    onRestartSurahFromAyah: (ReciterInfo, Int) -> Unit,
+    onPauseAudio: () -> Unit,
+    onResumeAudio: () -> Unit,
     onStopAudio: () -> Unit,
     onOpenVisualTafsirForAyah: (QuranAyah) -> Unit,
     onSaveAyahToVault: (QuranAyah) -> Unit,
@@ -218,6 +224,20 @@ fun QuranScreen(
     var activeLongPressedAyah by remember { mutableStateOf<QuranAyah?>(null) }
     var paperTheme by remember { mutableStateOf(MushafPaperTheme.VINTAGE_PARCHMENT) }
     var continuousScrollMode by remember { mutableStateOf(false) }
+    var showFullSurahVideoEdit by remember { mutableStateOf(false) }
+    var isLandscapeGateReady by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showFullSurahVideoEdit, isLandscapeGateReady, selectedSurahNumber) {
+        if (showFullSurahVideoEdit) {
+            if (isLandscapeGateReady) {
+                if (playingAyahKey == null && ayahs.isNotEmpty()) {
+                    onStartFullSurah(currentReciter, 1)
+                }
+            } else {
+                onStopAudio()
+            }
+        }
+    }
 
     val fontFamily = when (fontStyle) {
         QuranFontStyle.AMIRI -> AmiriFontFamily
@@ -345,6 +365,20 @@ fun QuranScreen(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Prominent "سماع السورة كاملة" Mode Launcher (Fade Out/In + Landscape Nature Edit)
+            GlassEmeraldOvalPill(
+                label = "سماع السورة كاملة • عرض أفقي بالطبيعة",
+                icon = Icons.Filled.AutoAwesome,
+                onClick = {
+                    onStopAudio()
+                    showFullSurahVideoEdit = true
+                },
+                testTag = "quran_full_surah_edit_button",
+                modifier = Modifier.fillMaxWidth()
+            )
 
             Spacer(modifier = Modifier.height(6.dp))
 
@@ -601,7 +635,7 @@ fun QuranScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Royal3DButton(
-                    text = "حفظ الآية في خانة الحفظ",
+                    text = "حفظ الآية (إدارة المحفوظات بالإعدادات)",
                     icon = Icons.Filled.BookmarkAdd,
                     goldPrimary = false,
                     onClick = {
@@ -679,8 +713,8 @@ fun QuranScreen(
     if (showReciterSheet) {
         ModalBottomSheet(onDismissRequest = { showReciterSheet = false }, containerColor = EmeraldDeep) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("اختر الشيخ القارئ", style = MaterialTheme.typography.titleLarge, color = BrightGold)
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("اختر الشيخ القارئ (نخبة قراء مصر والعالم الإسلامي)", style = MaterialTheme.typography.titleLarge, color = BrightGold)
+                LazyColumn(modifier = Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(IslamicStaticCatalog.reciters) { r ->
                         val chosen = r.id == currentReciter.id
                         Surface(
@@ -699,8 +733,75 @@ fun QuranScreen(
                         }
                     }
                 }
+                Royal3DButton(
+                    text = "بدء سماع السورة كاملة بهذا القارئ (عرض أفقي)",
+                    icon = Icons.Filled.PlayArrow,
+                    goldPrimary = true,
+                    onClick = {
+                        showReciterSheet = false
+                        onStopAudio()
+                        showFullSurahVideoEdit = true
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
+    }
+
+    if (showFullSurahVideoEdit) {
+        val activeAyah = remember(ayahs, playingAyahKey, selectedSurahNumber) {
+            val activeNum = playingAyahKey
+                ?.takeIf { it.startsWith("$selectedSurahNumber:") }
+                ?.substringAfter(":")
+                ?.toIntOrNull()
+            ayahs.firstOrNull { it.ayahNumber == activeNum } ?: ayahs.firstOrNull()
+        }
+        val ayahNum = activeAyah?.ayahNumber ?: 1
+        CinematicLandscapeVideoEditOverlay(
+            headerTitle = "سورة ${currentSurahMeta.nameAr}",
+            sceneIndexBadge = "الآية $ayahNum من ${currentSurahMeta.ayahCount}",
+            currentArabicText = activeAyah?.let { "${it.text} ﴿${it.ayahNumber}﴾" }
+                ?: "جارٍ تحميل آيات سورة ${currentSurahMeta.nameAr}...",
+            secondaryCaption = null,
+            progress = audioProgress,
+            isPlaying = isAudioStreaming,
+            sceneStepIndex = (ayahNum - 1).coerceAtLeast(0),
+            preferredBackdropRes = null,
+            reciters = IslamicStaticCatalog.reciters,
+            selectedReciter = currentReciter,
+            onSelectReciter = { chosenReciter ->
+                onUpdateDisplayPrefs(null, null, chosenReciter.id)
+                if (isLandscapeGateReady) {
+                    onRestartSurahFromAyah(chosenReciter, ayahNum)
+                }
+            },
+            onTogglePlay = {
+                if (isAudioStreaming) {
+                    onPauseAudio()
+                } else if (playingAyahKey != null) {
+                    onResumeAudio()
+                } else {
+                    onStartFullSurah(currentReciter, ayahNum)
+                }
+            },
+            onPrevious = {
+                val prevNum = (ayahNum - 1).coerceAtLeast(1)
+                onRestartSurahFromAyah(currentReciter, prevNum)
+            },
+            onNext = {
+                val maxAyah = ayahs.lastOrNull()?.ayahNumber ?: ayahNum
+                val nextNum = (ayahNum + 1).coerceAtMost(maxAyah)
+                onRestartSurahFromAyah(currentReciter, nextNum)
+            },
+            onLandscapeGateStateChanged = { ready ->
+                isLandscapeGateReady = ready
+            },
+            onDismiss = {
+                showFullSurahVideoEdit = false
+                isLandscapeGateReady = false
+                onStopAudio()
+            }
+        )
     }
 
     if (showTypographySheet) {

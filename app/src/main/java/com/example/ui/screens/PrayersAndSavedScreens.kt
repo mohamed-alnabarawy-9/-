@@ -101,7 +101,6 @@ fun PrayersScreen(
     onStopSpeech: () -> Unit,
     onSaveAdhkar: (String, String) -> Unit,
     onBack: () -> Unit,
-    onOpenSaved: () -> Unit = {},
     onOpenSettings: () -> Unit = {}
 ) {
     val selectedVoice = remember(profile?.preferredAdhanVoiceId) {
@@ -412,7 +411,6 @@ fun PrayersScreen(
                     onStopSpeech()
                     onBack()
                 },
-                onSaved = onOpenSaved,
                 onSettings = onOpenSettings
             )
         }
@@ -625,15 +623,13 @@ private fun AllahAkbarCalligraphyDivider() {
 }
 
 @Composable
-fun SavedVaultScreen(
+fun SavedVaultSettingsPanel(
     savedItems: List<SavedItem>,
     bookmarks: List<QuranBookmark>,
     onDeleteSavedItem: (String) -> Unit,
     onDeleteBookmark: (Int, Int) -> Unit,
     onOpenSurahAyah: (Int) -> Unit,
-    onSpeakText: (String) -> Unit,
-    onBack: () -> Unit,
-    onOpenSettings: () -> Unit = {}
+    onSpeakText: (String) -> Unit
 ) {
     var selectedFilter by remember { mutableStateOf<SavedCategory?>(null) }
     var showBookmarksTab by remember { mutableStateOf(false) }
@@ -651,242 +647,201 @@ fun SavedVaultScreen(
         else bookmarks.filter { it.surahName.contains(q) || it.ayahText.contains(q) }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        EmeraldIslamicBackdrop()
-
-        Column(modifier = Modifier.fillMaxSize()) {
-            DistinctSectionTopBar(
-                title = "التقييم والحفظ",
-                subtitle = "خزانة الآيات والأدعية والأحاديث والتقييمات",
-                accentColor = BrightGold,
-                onBack = onBack,
-                trailingContent = {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(EmeraldCardElevated),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "${savedItems.size + bookmarks.size}",
-                            color = BrightGold,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                    }
-                }
-            )
-
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                item {
-                    IllustrativeConceptBanner(
-                        drawableRes = R.drawable.img_illust_hadith_sanad_1797073692910,
-                        title = "خزانة العلم والآيات والأدعية",
-                        subtitle = "مرجعك الشخصي الموثق لكل ما حفظته من القرآن وتقييمات التسميع والصوت والأحاديث.",
-                        accentColor = BrightGold
+    RoyalCard(borderColor = BrightGold) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Bookmark, contentDescription = null, tint = BrightGold)
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = "المحفوظات وعلامات المصحف",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = BrightGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "إدارة كل الآيات المعلّمة والأدعية والأحاديث والنتائج المحفوظة",
+                        color = MutedSandText,
+                        fontSize = 11.5.sp
                     )
                 }
+            }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = EmeraldCardElevated,
+                border = BorderStroke(1.dp, RoyalGold)
+            ) {
+                Text(
+                    text = "${savedItems.size + bookmarks.size}",
+                    color = BrightGold,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
 
-                // Mint-Cream ornate search bar & overview card
-                item {
-                    OrnateParchmentCard(
-                        backgroundColor = MintCreamCard,
-                        contentPadding = PaddingValues(14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("ابحث في محفوظاتك أو علامات الآيات...", color = MutedSandText) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = RoyalGold) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_vault_search"),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = BrightGold,
+                unfocusedBorderColor = DeepBronzeGold,
+                focusedTextColor = IvoryText,
+                unfocusedTextColor = IvoryText
+            )
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                FilterChip(
+                    selected = !showBookmarksTab && selectedFilter == null,
+                    onClick = { showBookmarksTab = false; selectedFilter = null },
+                    label = { Text("كل المحفوظات (${savedItems.size})", fontWeight = FontWeight.Bold) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = RoyalGold,
+                        selectedLabelColor = EmeraldDarkText,
+                        containerColor = EmeraldSurface,
+                        labelColor = IvoryText
+                    )
+                )
+            }
+            item {
+                FilterChip(
+                    selected = showBookmarksTab,
+                    onClick = { showBookmarksTab = true },
+                    label = { Text("علامات المصحف (${bookmarks.size})", fontWeight = FontWeight.Bold) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = RoyalGold,
+                        selectedLabelColor = EmeraldDarkText,
+                        containerColor = EmeraldSurface,
+                        labelColor = IvoryText
+                    )
+                )
+            }
+            items(SavedCategory.entries) { cat ->
+                FilterChip(
+                    selected = !showBookmarksTab && selectedFilter == cat,
+                    onClick = { showBookmarksTab = false; selectedFilter = cat },
+                    label = { Text(cat.labelAr, fontWeight = FontWeight.Bold) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = RoyalGold,
+                        selectedLabelColor = EmeraldDarkText,
+                        containerColor = EmeraldSurface,
+                        labelColor = IvoryText
+                    )
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        if (showBookmarksTab) {
+            if (filteredBookmarks.isEmpty()) {
+                Text(
+                    text = "لا توجد علامات مصحف مطابقة. اضغط مطولاً على أي آية في القرآن الكريم لتعليمها وحفظها هنا.",
+                    color = MutedSandText,
+                    fontSize = 12.5.sp
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    filteredBookmarks.forEach { bm ->
+                        val hl = HighlightColor.fromRaw(bm.highlightColor)
+                        OrnateParchmentCard(backgroundColor = MintCreamCard) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "سورة ${bm.surahName} — الآية ${bm.ayahNumber} (${hl.labelAr})",
+                                    color = EmeraldAccent,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { onDeleteBookmark(bm.surahNumber.toInt(), bm.ayahNumber.toInt()) }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "حذف العلامة", tint = ErrorCrimson)
+                                }
+                            }
+                            Text(bm.ayahText, fontFamily = AmiriFontFamily, fontSize = 18.sp, color = EmeraldDarkText)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Royal3DButton(
+                                text = "الفتح في المصحف",
+                                goldPrimary = true,
+                                onClick = { onOpenSurahAyah(bm.surahNumber.toInt()) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            if (filteredItems.isEmpty()) {
+                Text(
+                    text = "لا توجد عناصر محفوظة في هذا التصنيف حالياً. احفظ أي آية أو حديث أو دعاء أو نتيجة وسيتاح تعديلها وحذفها من هنا.",
+                    color = MutedSandText,
+                    fontSize = 12.5.sp
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    filteredItems.forEach { item ->
+                        val cat = SavedCategory.fromRaw(item.category)
+                        OrnateParchmentCard(backgroundColor = MintCreamCard) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = EmeraldVelvet,
+                                    border = BorderStroke(1.dp, RoyalGold)
+                                ) {
+                                    Text(
+                                        text = cat.labelAr,
+                                        color = BrightGold,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Row {
+                                    IconButton(onClick = { onSpeakText("${item.title}. ${item.content}") }) {
+                                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "استماع", tint = EmeraldAccent)
+                                    }
+                                    IconButton(onClick = { onDeleteSavedItem(item.id) }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = ErrorCrimson)
+                                    }
+                                }
+                            }
                             Text(
-                                text = "المكتبة الشخصية الموثقة",
+                                text = item.title,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = EmeraldDarkText,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = "${savedItems.size} محفوظة • ${bookmarks.size} آية",
-                                color = EmeraldAccent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("ابحث في محفوظاتك وآياتك...", color = EmeraldDarkText.copy(alpha = 0.6f)) },
-                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = EmeraldAccent) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = RoyalGold,
-                                unfocusedBorderColor = DeepBronzeGold.copy(alpha = 0.6f),
-                                focusedTextColor = EmeraldDarkText,
-                                unfocusedTextColor = EmeraldDarkText,
-                                focusedContainerColor = Color.White.copy(alpha = 0.72f),
-                                unfocusedContainerColor = Color.White.copy(alpha = 0.6f)
-                            )
-                        )
-                    }
-                }
-
-                item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            FilterChip(
-                                selected = !showBookmarksTab && selectedFilter == null,
-                                onClick = { showBookmarksTab = false; selectedFilter = null },
-                                label = { Text("كل المحفوظات (${savedItems.size})", fontWeight = FontWeight.Bold) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = RoyalGold,
-                                    selectedLabelColor = EmeraldDarkText,
-                                    containerColor = EmeraldSurface,
-                                    labelColor = IvoryText
-                                )
-                            )
-                        }
-                        item {
-                            FilterChip(
-                                selected = showBookmarksTab,
-                                onClick = { showBookmarksTab = true },
-                                label = { Text("علامات المصحف (${bookmarks.size})", fontWeight = FontWeight.Bold) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = RoyalGold,
-                                    selectedLabelColor = EmeraldDarkText,
-                                    containerColor = EmeraldSurface,
-                                    labelColor = IvoryText
-                                )
-                            )
-                        }
-                        items(SavedCategory.entries) { cat ->
-                            FilterChip(
-                                selected = !showBookmarksTab && selectedFilter == cat,
-                                onClick = { showBookmarksTab = false; selectedFilter = cat },
-                                label = { Text(cat.labelAr, fontWeight = FontWeight.Bold) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = RoyalGold,
-                                    selectedLabelColor = EmeraldDarkText,
-                                    containerColor = EmeraldSurface,
-                                    labelColor = IvoryText
-                                )
-                            )
-                        }
-                    }
-                }
-
-                if (showBookmarksTab) {
-                    if (filteredBookmarks.isEmpty()) {
-                        item {
-                            RoyalCard {
-                                Text("لا توجد آيات معلّمة مطابقة. اضغط مطولاً على أي آية في القرآن الكريم لتعليمها.", color = MutedSandText)
-                            }
-                        }
-                    } else {
-                        items(filteredBookmarks, key = { "${it.surahNumber}_${it.ayahNumber}" }) { bm ->
-                            val hl = HighlightColor.fromRaw(bm.highlightColor)
-                            OrnateParchmentCard(backgroundColor = MintCreamCard) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "سورة ${bm.surahName} — الآية ${bm.ayahNumber} (${hl.labelAr})",
-                                        color = EmeraldAccent,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    IconButton(onClick = { onDeleteBookmark(bm.surahNumber.toInt(), bm.ayahNumber.toInt()) }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "حذف العلامة", tint = ErrorCrimson)
-                                    }
-                                }
-                                Text(bm.ayahText, fontFamily = AmiriFontFamily, fontSize = 19.sp, color = EmeraldDarkText)
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Royal3DButton(
-                                    text = "الفتح في المصحف",
-                                    goldPrimary = true,
-                                    onClick = { onOpenSurahAyah(bm.surahNumber.toInt()) },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    if (filteredItems.isEmpty()) {
-                        item {
-                            RoyalCard {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Bookmark, contentDescription = null, tint = RoyalGold)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("لا توجد عناصر محفوظة في هذا التصنيف حالياً. احفظ أي آية أو حديث أو دعاء أو نتيجة تقييم وستظهر هنا فوراً.", color = MutedSandText)
-                                }
-                            }
-                        }
-                    } else {
-                        items(filteredItems, key = { it.id }) { item ->
-                            val cat = SavedCategory.fromRaw(item.category)
-                            OrnateParchmentCard(backgroundColor = MintCreamCard) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = EmeraldVelvet,
-                                        border = BorderStroke(1.dp, RoyalGold)
-                                    ) {
-                                        Text(
-                                            text = cat.labelAr,
-                                            color = BrightGold,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                    Row {
-                                        IconButton(onClick = { onSpeakText("${item.title}. ${item.content}") }) {
-                                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "استماع", tint = EmeraldAccent)
-                                        }
-                                        IconButton(onClick = { onDeleteSavedItem(item.id) }) {
-                                            Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = ErrorCrimson)
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = EmeraldDarkText,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(item.content, color = EmeraldDarkText.copy(alpha = 0.88f), lineHeight = 22.sp)
-                                if (item.reference.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text("المصدر: ${item.reference}", color = DeepBronzeGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(item.content, color = EmeraldDarkText.copy(alpha = 0.88f), lineHeight = 22.sp)
+                            if (item.reference.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("المصدر: ${item.reference}", color = DeepBronzeGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
-
-                item { FixedDuaFooterCard() }
-                item { Spacer(modifier = Modifier.height(8.dp)) }
             }
-
-            EmeraldSectionBottomBar(
-                onHome = onBack,
-                onSaved = null,
-                onSettings = onOpenSettings
-            )
         }
     }
 }

@@ -168,21 +168,15 @@ fun HomeDashboardScreen(
                             modifier = Modifier.weight(1f)
                         )
 
-                        IconButton(
-                            onClick = { onNavigateSection(AppSection.SAVED) },
+                        Box(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
                                 .background(EmeraldCardElevated)
-                                .border(1.2.dp, RoyalGold, CircleShape)
-                                .testTag("home_vault_quick_button")
+                                .border(1.2.dp, RoyalGold, CircleShape),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Bookmark,
-                                contentDescription = "التقييم والحفظ",
-                                tint = BrightGold,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            EightPointStarBadge(size = 24.dp, tint = BrightGold)
                         }
                     }
 
@@ -301,5 +295,4 @@ private fun sectionIcon(section: AppSection): ImageVector = when (section) {
     AppSection.PRAYERS -> Icons.Filled.Mosque
     AppSection.VOICE_QUALITY -> Icons.Filled.Headphones
     AppSection.RECITATION_TEST -> Icons.Filled.Mic
-    AppSection.SAVED -> Icons.Filled.StarOutline
 }

@@ -210,6 +210,9 @@ class MainUserViewModel(
         }
     }
 
+    val audioProgress: StateFlow<Float> = soundEngine.audioProgress
+    val isAudioStreaming: StateFlow<Boolean> = soundEngine.isAudioStreaming
+
     fun playAyahRecitation(ayah: QuranAyah, reciter: ReciterInfo, autoContinue: Boolean = false) {
         val key = "${ayah.surahNumber}:${ayah.ayahNumber}"
         if (_playingAyahKey.value == key) {
@@ -217,28 +220,71 @@ class MainUserViewModel(
             _playingAyahKey.value = null
             return
         }
+        val list = _surahAyahs.value.filter { it.surahNumber == ayah.surahNumber }
+        if (autoContinue && list.isNotEmpty()) {
+            val startIdx = list.indexOfFirst { it.ayahNumber == ayah.ayahNumber }.coerceAtLeast(0)
+            val urls = list.map { IslamicStaticCatalog.buildAyahAudioUrl(reciter, it.surahNumber, it.ayahNumber) }
+            _playingAyahKey.value = key
+            soundEngine.playContinuousUrls(
+                urls = urls,
+                startIndex = startIdx,
+                onTrackStarted = { activeIdx ->
+                    list.getOrNull(activeIdx)?.let { active ->
+                        _playingAyahKey.value = "${active.surahNumber}:${active.ayahNumber}"
+                    }
+                },
+                onQueueFinished = {
+                    _playingAyahKey.value = null
+                },
+                onErrorFallback = { failedIdx ->
+                    _playingAyahKey.value = null
+                    list.getOrNull(failedIdx)?.let { soundEngine.speakArabic(it.text) }
+                }
+            )
+            return
+        }
+
         _playingAyahKey.value = key
         val url = IslamicStaticCatalog.buildAyahAudioUrl(reciter, ayah.surahNumber, ayah.ayahNumber)
         soundEngine.playAudioUrl(
             url = url,
             onComplete = {
-                if (autoContinue) {
-                    val list = _surahAyahs.value
-                    val idx = list.indexOfFirst { it.ayahNumber == ayah.ayahNumber }
-                    if (idx >= 0 && idx + 1 < list.size) {
-                        playAyahRecitation(list[idx + 1], reciter, autoContinue = true)
-                    } else {
-                        _playingAyahKey.value = null
-                    }
-                } else {
-                    _playingAyahKey.value = null
-                }
+                _playingAyahKey.value = null
             },
             onErrorFallback = {
                 _playingAyahKey.value = null
                 soundEngine.speakArabic(ayah.text)
             }
         )
+    }
+
+    fun startFullSurahRecitation(reciter: ReciterInfo, startAyahNumber: Int = 1) {
+        val list = _surahAyahs.value
+        if (list.isEmpty()) return
+        val startAyah = list.firstOrNull { it.ayahNumber == startAyahNumber } ?: list.first()
+        val key = "${startAyah.surahNumber}:${startAyah.ayahNumber}"
+        if (_playingAyahKey.value != key) {
+            playAyahRecitation(startAyah, reciter, autoContinue = true)
+        } else if (!soundEngine.isAudioStreaming.value) {
+            soundEngine.resumeAudioStream()
+        }
+    }
+
+    fun restartSurahFromAyah(reciter: ReciterInfo, ayahNumber: Int) {
+        val list = _surahAyahs.value
+        if (list.isEmpty()) return
+        val target = list.firstOrNull { it.ayahNumber == ayahNumber } ?: list.first()
+        soundEngine.stopAudioStream()
+        _playingAyahKey.value = null
+        playAyahRecitation(target, reciter, autoContinue = true)
+    }
+
+    fun pauseRecitation() {
+        soundEngine.pauseAudioStream()
+    }
+
+    fun resumeRecitation() {
+        soundEngine.resumeAudioStream()
     }
 
     fun stopRecitation() {
@@ -257,9 +303,9 @@ class MainUserViewModel(
         viewModelScope.launch {
             val res = userRepository.addSavedItem(category, title, content, reference, color)
             _statusFeedback.value = if (res.isSuccess) {
-                "تم الحفظ في خانة الحفظ بنجاح."
+                "تم الحفظ بنجاح (يمكنك إدارتها من الإعدادات)."
             } else {
-                "تعذّر الحفظ في خانة الحفظ."
+                "تعذّر حفظ العنصر."
             }
         }
     }

@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,12 +35,15 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,8 +74,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.core.configureAppCheck
 import com.example.data.AiIslamicRepository
+import com.example.data.GitHubReleaseUpdate
+import com.example.data.GitHubUpdateManager
 import com.example.data.IslamicStaticCatalog
 import com.example.data.SoundEngine
+import com.example.data.UpdateCheckResult
 import com.example.data.UserRepository
 import com.example.model.AppSection
 import com.example.model.HighlightColor
@@ -89,7 +97,6 @@ import com.example.ui.screens.QuranScreen
 import com.example.ui.screens.RecitationTestScreen
 import com.example.ui.screens.Royal3DButton
 import com.example.ui.screens.RoyalCard
-import com.example.ui.screens.SavedVaultScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SheikhScreen
 import com.example.ui.screens.VisualTafsirScreen
@@ -108,6 +115,7 @@ import com.example.ui.theme.SoftChampagne
 import com.example.viewmodel.DataUiState
 import com.example.viewmodel.IslamicAiViewModel
 import com.example.viewmodel.MainUserViewModel
+import kotlinx.coroutines.launch
 
 private const val ROUTE_HOME = "home"
 private const val ROUTE_SETTINGS = "settings"
@@ -168,11 +176,25 @@ fun AppNavigation() {
     val prayerWakeAlert by userVm.showPrayerWakeAlert.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    var pendingGitHubUpdate by remember { mutableStateOf<GitHubReleaseUpdate?>(null) }
+
     LaunchedEffect(statusFeedback) {
         val msg = statusFeedback
         if (msg != null) {
             snackbarHostState.showSnackbar(msg)
             userVm.clearStatusFeedback()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (GitHubUpdateManager.isAutoCheckEnabled(context)) {
+            val check = GitHubUpdateManager.checkLatestRelease(context)
+            if (check is UpdateCheckResult.UpdateAvailable &&
+                !GitHubUpdateManager.wasTagSkipped(context, check.release.tagName)
+            ) {
+                pendingGitHubUpdate = check.release
+            }
         }
     }
 
@@ -275,6 +297,16 @@ fun AppNavigation() {
                         composable(ROUTE_SETTINGS) {
                             SettingsScreen(
                                 profile = profile,
+                                savedItems = savedItems,
+                                bookmarks = bookmarks,
+                                onDeleteSavedItem = { userVm.deleteSavedItem(it) },
+                                onDeleteBookmark = { s, a -> userVm.deleteQuranBookmark(s, a) },
+                                onOpenSurahAyah = { sNum ->
+                                    userVm.loadSurah(sNum)
+                                    navController.navigate(AppSection.QURAN.route)
+                                },
+                                onSpeakText = { txt -> soundEngine.speakArabic(txt, gender) },
+                                onPromptGitHubUpdate = { rel -> pendingGitHubUpdate = rel },
                                 onSaveProfile = { updated ->
                                     userVm.updateProfileSettings { updated }
                                 },
@@ -287,6 +319,8 @@ fun AppNavigation() {
                             val ayahs by userVm.surahAyahs.collectAsStateWithLifecycle()
                             val isSurahLoading by userVm.isSurahLoading.collectAsStateWithLifecycle()
                             val playingKey by userVm.playingAyahKey.collectAsStateWithLifecycle()
+                            val audioProgress by userVm.audioProgress.collectAsStateWithLifecycle()
+                            val isAudioStreaming by userVm.isAudioStreaming.collectAsStateWithLifecycle()
 
                             QuranScreen(
                                 profile = profile,
@@ -295,6 +329,8 @@ fun AppNavigation() {
                                 isSurahLoading = isSurahLoading,
                                 bookmarks = bookmarks,
                                 playingAyahKey = playingKey,
+                                audioProgress = audioProgress,
+                                isAudioStreaming = isAudioStreaming,
                                 onSelectSurah = { userVm.loadSurah(it) },
                                 onUpdateDisplayPrefs = { fontStyle, sizeSp, reciterId ->
                                     userVm.updateQuranDisplayPrefs(fontStyle, sizeSp, reciterId)
@@ -305,6 +341,14 @@ fun AppNavigation() {
                                 onPlayAyah = { ayah, reciter, autoCont ->
                                     userVm.playAyahRecitation(ayah, reciter, autoCont)
                                 },
+                                onStartFullSurah = { reciter, startAyah ->
+                                    userVm.startFullSurahRecitation(reciter, startAyah)
+                                },
+                                onRestartSurahFromAyah = { reciter, ayahNum ->
+                                    userVm.restartSurahFromAyah(reciter, ayahNum)
+                                },
+                                onPauseAudio = { userVm.pauseRecitation() },
+                                onResumeAudio = { userVm.resumeRecitation() },
                                 onStopAudio = { userVm.stopRecitation() },
                                 onOpenVisualTafsirForAyah = { ayah ->
                                     tafsirTargetSurah = ayah.surahNumber
@@ -548,7 +592,6 @@ fun AppNavigation() {
                                     userVm.saveItemToVault(SavedCategory.DUA, title, content, ref)
                                 },
                                 onBack = { navController.popBackStack() },
-                                onOpenSaved = { navController.navigate(AppSection.SAVED.route) },
                                 onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
@@ -601,23 +644,6 @@ fun AppNavigation() {
                                 onSaveAdhkar = { title, content ->
                                     userVm.saveItemToVault(SavedCategory.DUA, title, content, "أذكار الصلاة")
                                 },
-                                onBack = { navController.popBackStack() },
-                                onOpenSaved = { navController.navigate(AppSection.SAVED.route) },
-                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
-                            )
-                        }
-
-                        composable(AppSection.SAVED.route) {
-                            SavedVaultScreen(
-                                savedItems = savedItems,
-                                bookmarks = bookmarks,
-                                onDeleteSavedItem = { userVm.deleteSavedItem(it) },
-                                onDeleteBookmark = { s, a -> userVm.deleteQuranBookmark(s, a) },
-                                onOpenSurahAyah = { sNum ->
-                                    userVm.loadSurah(sNum)
-                                    navController.navigate(AppSection.QURAN.route)
-                                },
-                                onSpeakText = { txt -> soundEngine.speakArabic(txt, gender) },
                                 onBack = { navController.popBackStack() },
                                 onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
@@ -794,6 +820,90 @@ fun AppNavigation() {
                             }
                         }
                     }
+                }
+
+                // Direct GitHub Release Update Confirmation Dialog
+                val releaseToPrompt = pendingGitHubUpdate
+                if (releaseToPrompt != null) {
+                    AlertDialog(
+                        onDismissRequest = { pendingGitHubUpdate = null },
+                        containerColor = EmeraldDeep,
+                        titleContentColor = BrightGold,
+                        textContentColor = IvoryText,
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Filled.CloudDownload,
+                                contentDescription = null,
+                                tint = BrightGold,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        },
+                        title = {
+                            Text(
+                                text = "هل تريد تحديث هذا الملف من جيت هوب؟",
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    color = BrightGold,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                textAlign = TextAlign.Center
+                            )
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "الإصدار المتاح: ${releaseToPrompt.releaseTitle} (${releaseToPrompt.tagName})",
+                                    color = SoftChampagne,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                                if (releaseToPrompt.notes.isNotBlank()) {
+                                    Text(
+                                        text = releaseToPrompt.notes.take(260),
+                                        color = MutedSandText,
+                                        fontSize = 13.sp,
+                                        lineHeight = 20.sp
+                                    )
+                                }
+                                Text(
+                                    text = "سيتم تنزيل ملف التحديث لتثبيته مباشرة فوق التطبيق دون حذف أي من بياناتك أو محفوظاتك.",
+                                    color = IvoryText,
+                                    fontSize = 12.5.sp
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Royal3DButton(
+                                text = "تحديث الآن",
+                                icon = Icons.Filled.CloudDownload,
+                                goldPrimary = true,
+                                testTag = "github_update_confirm_button",
+                                onClick = {
+                                    val started = GitHubUpdateManager.startUpdateDownload(context, releaseToPrompt)
+                                    pendingGitHubUpdate = null
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            if (started) {
+                                                "بدأ تنزيل التحديث (${releaseToPrompt.tagName}) من جيت هوب. افتحه من التنزيلات للتثبيت."
+                                            } else {
+                                                "تعذّر بدء تنزيل التحديث، تأكد من رابط المستودع والاتصال."
+                                            }
+                                        )
+                                    }
+                                }
+                            )
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    GitHubUpdateManager.markTagSkipped(context, releaseToPrompt.tagName)
+                                    pendingGitHubUpdate = null
+                                },
+                                modifier = Modifier.testTag("github_update_dismiss_button")
+                            ) {
+                                Text("لاحقاً", color = MutedSandText, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    )
                 }
             }
         }

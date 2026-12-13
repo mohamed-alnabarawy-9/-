@@ -29,6 +29,11 @@ class SoundEngine(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var mediaPlayer: MediaPlayer? = null
+    private var nextPreparedPlayer: MediaPlayer? = null
+    private var nextPreparedUrl: String? = null
+    private var progressJob: Job? = null
+    private var activePlaylistToken: Long = 0L
+
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var currentGender = UserGender.MALE
@@ -42,6 +47,9 @@ class SoundEngine(context: Context) {
 
     private val _isAudioStreaming = MutableStateFlow(false)
     val isAudioStreaming: StateFlow<Boolean> = _isAudioStreaming.asStateFlow()
+
+    private val _audioProgress = MutableStateFlow(0f)
+    val audioProgress: StateFlow<Float> = _audioProgress.asStateFlow()
 
     private val _isRecording = MutableStateFlow(false)
     val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
@@ -147,13 +155,240 @@ class SoundEngine(context: Context) {
         _isSpeaking.value = false
     }
 
+    private fun startProgressTracker(token: Long) {
+        progressJob?.cancel()
+        progressJob = scope.launch {
+            while (isActive && activePlaylistToken == token) {
+                val player = mediaPlayer
+                if (player != null) {
+                    try {
+                        if (player.isPlaying) {
+                            val dur = player.duration.coerceAtLeast(1)
+                            val pos = player.currentPosition.coerceIn(0, dur)
+                            _audioProgress.value = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+                delay(55L)
+            }
+        }
+    }
+
     fun playAudioUrl(
         url: String,
         onPrepared: () -> Unit = {},
         onComplete: () -> Unit = {},
         onErrorFallback: () -> Unit = {}
     ) {
+        playAudioUrlWithPreload(
+            url = url,
+            nextUrl = null,
+            onPrepared = onPrepared,
+            onComplete = onComplete,
+            onErrorFallback = onErrorFallback
+        )
+    }
+
+    /**
+     * Plays a queue of Ayah URLs seamlessly using MediaPlayer.setNextMediaPlayer() so there is
+     * zero multi-second pause between consecutive ayahs.
+     */
+    fun playContinuousUrls(
+        urls: List<String>,
+        startIndex: Int = 0,
+        onTrackStarted: (Int) -> Unit = {},
+        onQueueFinished: () -> Unit = {},
+        onErrorFallback: (Int) -> Unit = {}
+    ) {
         stopAudioStream()
+        if (startIndex !in urls.indices) {
+            onQueueFinished()
+            return
+        }
+        val token = System.currentTimeMillis()
+        activePlaylistToken = token
+        _audioProgress.value = 0f
+        _isAudioStreaming.value = true
+        playQueueStep(
+            urls = urls,
+            index = startIndex,
+            token = token,
+            preloadedPlayer = null,
+            onTrackStarted = onTrackStarted,
+            onQueueFinished = onQueueFinished,
+            onErrorFallback = onErrorFallback
+        )
+    }
+
+    private fun playQueueStep(
+        urls: List<String>,
+        index: Int,
+        token: Long,
+        preloadedPlayer: MediaPlayer?,
+        onTrackStarted: (Int) -> Unit,
+        onQueueFinished: () -> Unit,
+        onErrorFallback: (Int) -> Unit
+    ) {
+        if (activePlaylistToken != token || index !in urls.indices) {
+            _isAudioStreaming.value = false
+            _audioProgress.value = 0f
+            onQueueFinished()
+            return
+        }
+
+        val currentUrl = urls[index]
+        val nextUrl = urls.getOrNull(index + 1)
+
+        fun attachCompletionAndPreloadNext(active: MediaPlayer) {
+            var chainedNextPlayer: MediaPlayer? = null
+            var chainedReady = false
+
+            if (nextUrl != null) {
+                try {
+                    val np = MediaPlayer().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        setDataSource(nextUrl)
+                        setOnPreparedListener { readyPlayer ->
+                            if (activePlaylistToken != token) {
+                                try { readyPlayer.release() } catch (_: Exception) {}
+                                return@setOnPreparedListener
+                            }
+                            try {
+                                active.setNextMediaPlayer(readyPlayer)
+                                chainedReady = true
+                            } catch (e: Exception) {
+                                Log.w(TAG, "setNextMediaPlayer fallback for $nextUrl", e)
+                            }
+                        }
+                        setOnErrorListener { _, _, _ ->
+                            chainedReady = false
+                            true
+                        }
+                        prepareAsync()
+                    }
+                    chainedNextPlayer = np
+                    nextPreparedPlayer = np
+                    nextPreparedUrl = nextUrl
+                } catch (e: Exception) {
+                    Log.w(TAG, "Next ayah preload skipped for $nextUrl", e)
+                }
+            }
+
+            active.setOnCompletionListener { finished ->
+                if (activePlaylistToken != token) return@setOnCompletionListener
+                try {
+                    finished.setNextMediaPlayer(null)
+                } catch (_: Exception) {}
+                try {
+                    finished.release()
+                } catch (_: Exception) {}
+
+                if (index + 1 < urls.size) {
+                    _audioProgress.value = 0f
+                    val readyHandOff = if (chainedReady && chainedNextPlayer != null) chainedNextPlayer else {
+                        try { chainedNextPlayer?.release() } catch (_: Exception) {}
+                        null
+                    }
+                    nextPreparedPlayer = null
+                    nextPreparedUrl = null
+                    playQueueStep(
+                        urls = urls,
+                        index = index + 1,
+                        token = token,
+                        preloadedPlayer = readyHandOff,
+                        onTrackStarted = onTrackStarted,
+                        onQueueFinished = onQueueFinished,
+                        onErrorFallback = onErrorFallback
+                    )
+                } else {
+                    try { chainedNextPlayer?.release() } catch (_: Exception) {}
+                    mediaPlayer = null
+                    nextPreparedPlayer = null
+                    nextPreparedUrl = null
+                    _isAudioStreaming.value = false
+                    _audioProgress.value = 1f
+                    onQueueFinished()
+                }
+            }
+        }
+
+        if (preloadedPlayer != null) {
+            // Android automatically started preloadedPlayer via setNextMediaPlayer at the exact end boundary
+            mediaPlayer = preloadedPlayer
+            _isAudioStreaming.value = true
+            _audioProgress.value = 0f
+            try {
+                if (!preloadedPlayer.isPlaying) {
+                    preloadedPlayer.start()
+                }
+            } catch (_: Exception) {}
+            onTrackStarted(index)
+            startProgressTracker(token)
+            preloadedPlayer.setOnErrorListener { _, _, _ ->
+                if (activePlaylistToken == token) {
+                    _isAudioStreaming.value = false
+                    onErrorFallback(index)
+                }
+                true
+            }
+            attachCompletionAndPreloadNext(preloadedPlayer)
+            return
+        }
+
+        try {
+            val player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(currentUrl)
+                setOnPreparedListener {
+                    if (activePlaylistToken != token) {
+                        try { it.release() } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
+                    it.start()
+                    _audioProgress.value = 0f
+                    onTrackStarted(index)
+                    startProgressTracker(token)
+                    attachCompletionAndPreloadNext(it)
+                }
+                setOnErrorListener { _, _, _ ->
+                    if (activePlaylistToken == token) {
+                        _isAudioStreaming.value = false
+                        onErrorFallback(index)
+                    }
+                    true
+                }
+                prepareAsync()
+            }
+            mediaPlayer = player
+        } catch (e: Exception) {
+            Log.w(TAG, "Queue MediaPlayer failed for $currentUrl", e)
+            _isAudioStreaming.value = false
+            onErrorFallback(index)
+        }
+    }
+
+    fun playAudioUrlWithPreload(
+        url: String,
+        nextUrl: String? = null,
+        onPrepared: () -> Unit = {},
+        onComplete: () -> Unit = {},
+        onErrorFallback: () -> Unit = {}
+    ) {
+        stopAudioStream()
+        val token = System.currentTimeMillis()
+        activePlaylistToken = token
+        _audioProgress.value = 0f
         try {
             _isAudioStreaming.value = true
             val player = MediaPlayer().apply {
@@ -165,16 +400,26 @@ class SoundEngine(context: Context) {
                 )
                 setDataSource(url)
                 setOnPreparedListener {
+                    if (activePlaylistToken != token) {
+                        try { it.release() } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
                     it.start()
+                    startProgressTracker(token)
                     onPrepared()
                 }
                 setOnCompletionListener {
-                    _isAudioStreaming.value = false
-                    onComplete()
+                    if (activePlaylistToken == token) {
+                        _isAudioStreaming.value = false
+                        _audioProgress.value = 1f
+                        onComplete()
+                    }
                 }
                 setOnErrorListener { _, _, _ ->
-                    _isAudioStreaming.value = false
-                    onErrorFallback()
+                    if (activePlaylistToken == token) {
+                        _isAudioStreaming.value = false
+                        onErrorFallback()
+                    }
                     true
                 }
                 prepareAsync()
@@ -187,7 +432,35 @@ class SoundEngine(context: Context) {
         }
     }
 
+    fun pauseAudioStream() {
+        try {
+            if (mediaPlayer?.isPlaying == true) {
+                mediaPlayer?.pause()
+                _isAudioStreaming.value = false
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun resumeAudioStream() {
+        try {
+            val mp = mediaPlayer ?: return
+            if (!mp.isPlaying) {
+                mp.start()
+                _isAudioStreaming.value = true
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     fun stopAudioStream() {
+        activePlaylistToken = 0L
+        progressJob?.cancel()
+        progressJob = null
+        try {
+            mediaPlayer?.setNextMediaPlayer(null)
+        } catch (_: Exception) {
+        }
         try {
             mediaPlayer?.stop()
         } catch (_: Exception) {
@@ -196,8 +469,15 @@ class SoundEngine(context: Context) {
             mediaPlayer?.release()
         } catch (_: Exception) {
         }
+        try {
+            nextPreparedPlayer?.release()
+        } catch (_: Exception) {
+        }
         mediaPlayer = null
+        nextPreparedPlayer = null
+        nextPreparedUrl = null
         _isAudioStreaming.value = false
+        _audioProgress.value = 0f
     }
 
     fun startVoiceRecording(): Boolean {
