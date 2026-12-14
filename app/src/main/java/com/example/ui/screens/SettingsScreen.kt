@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
@@ -53,6 +54,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,8 +68,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.R
+import com.example.auth.GooglePlayHelper
 import com.example.auth.GoogleUserSession
 import com.example.data.GitHubReleaseUpdate
 import com.example.data.GitHubUpdateManager
@@ -81,6 +87,7 @@ import com.example.model.QuranFontStyle
 import com.example.model.SavedItem
 import com.example.model.UserGender
 import com.example.model.UserProfile
+import com.example.notifications.AdhanPermissionsHelper
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
@@ -119,7 +126,21 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+
+    var adhanStatus by remember { mutableStateOf(AdhanPermissionsHelper.checkStatus(context)) }
+    var playStatus by remember { mutableStateOf(GooglePlayHelper.playServicesStatusSummaryAr(context)) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                adhanStatus = AdhanPermissionsHelper.checkStatus(context)
+                playStatus = GooglePlayHelper.playServicesStatusSummaryAr(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var displayName by remember(profile) { mutableStateOf(profile?.displayName ?: "") }
     var gender by remember(profile) { mutableStateOf(UserGender.fromRaw(profile?.gender)) }
@@ -180,7 +201,9 @@ fun SettingsScreen(
 
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { }
+    ) {
+        adhanStatus = AdhanPermissionsHelper.checkStatus(context)
+    }
 
     val locationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -210,7 +233,11 @@ fun SettingsScreen(
                 } else {
                     gpsMsg = "تعذّر جلب الموقع، اختر من القائمة."
                 }
+            }.addOnFailureListener {
+                gpsMsg = "تعذّر تحديد الموقع تلقائياً، يمكنك اختيار مدينتك من القائمة."
             }
+        } else {
+            gpsMsg = "تم رفض إذن الموقع؛ يمكنك البحث عن مدينتك واختيارها يدوياً."
         }
     }
 
@@ -227,8 +254,8 @@ fun SettingsScreen(
 
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -596,7 +623,17 @@ fun SettingsScreen(
                                 border = BorderStroke(1.dp, if (chosen) BrightGold else DeepBronzeGold.copy(alpha = 0.4f)),
                                 modifier = Modifier.fillMaxWidth().clickable { adhanId = v.id }
                             ) {
-                                Text(v.nameAr, color = if (chosen) BrightGold else IvoryText, modifier = Modifier.padding(10.dp))
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(v.nameAr, color = if (chosen) BrightGold else IvoryText)
+                                    if (v.id == "makkah") {
+                                        Text(
+                                            text = "مدمج للعمل بدون إنترنت تلقائياً ✓",
+                                            color = EmeraldBright,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -628,6 +665,128 @@ fun SettingsScreen(
                         checked = notifyDhikr,
                         onCheckedChange = { notifyDhikr = it }
                     )
+                }
+
+                // Lockscreen & Background Adhan Readiness Card
+                RoyalCard(
+                    borderColor = if (adhanStatus.isFullyReady) EmeraldBright else BrightGold,
+                    modifier = Modifier.testTag("settings_adhan_readiness_card")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = BrightGold)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "تجهيز الأذان على شاشة القفل والعمل بالخلفية",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = BrightGold
+                            )
+                            Text(
+                                text = "لضمان عمل الأذان في موعده على أجهزة شاومي وسامسونج وأندرويد ١٤+ دون انقطاع:",
+                                color = MutedSandText,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val settingsChecks = listOf(
+                        Triple("إذن الإشعارات", adhanStatus.notificationsGranted) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                AdhanPermissionsHelper.safeLaunchIntent(context, AdhanPermissionsHelper.buildAppNotificationSettingsIntent(context))
+                            }
+                            Unit
+                        },
+                        Triple("إذن المنبّهات الدقيقة (Exact Alarms)", adhanStatus.exactAlarmsAllowed) {
+                            AdhanPermissionsHelper.safeLaunchIntent(context, AdhanPermissionsHelper.buildExactAlarmSettingsIntent(context))
+                            Unit
+                        },
+                        Triple("العرض فوق شاشة القفل (أندرويد ١٤+)", adhanStatus.fullScreenLockscreenAllowed) {
+                            AdhanPermissionsHelper.safeLaunchIntent(context, AdhanPermissionsHelper.buildFullScreenIntentSettingsIntent(context))
+                            Unit
+                        },
+                        Triple("استثناء البطارية للعمل بالخلفية", adhanStatus.batteryUnrestricted) {
+                            AdhanPermissionsHelper.safeLaunchIntent(context, AdhanPermissionsHelper.buildBatteryOptimizationSettingsIntent())
+                            Unit
+                        }
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        settingsChecks.forEach { (title, granted, onFix) ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = OnyxSurface,
+                                border = BorderStroke(1.dp, if (granted) EmeraldBright.copy(alpha = 0.6f) else RoyalGold.copy(alpha = 0.5f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (granted) "✓ $title" else "• $title",
+                                        color = if (granted) EmeraldBright else IvoryText,
+                                        fontSize = 12.5.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (granted) EmeraldCardElevated else RoyalGold,
+                                        modifier = Modifier.clickable(onClick = onFix)
+                                    ) {
+                                        Text(
+                                            text = if (granted) "مفعّل" else "فتح الإعدادات",
+                                            color = if (granted) EmeraldBright else ObsidianBlack,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Google Play & Play Services Status Card
+                RoyalCard(
+                    borderColor = if (playStatus.first) EmeraldBright else RoyalGold,
+                    modifier = Modifier.testTag("settings_google_play_card")
+                ) {
+                    Text(
+                        text = "Google Play وخدمات النظام",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = BrightGold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = playStatus.second,
+                        color = if (playStatus.first) EmeraldBright else SoftChampagne,
+                        fontSize = 12.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Royal3DButton(
+                            text = "فحص / تحديث Google Play",
+                            goldPrimary = !playStatus.first,
+                            testTag = "settings_check_play_services_button",
+                            onClick = {
+                                val resolved = GooglePlayHelper.resolvePlayServicesIfNeeded(context)
+                                if (resolved) {
+                                    playStatus = GooglePlayHelper.playServicesStatusSummaryAr(context)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Royal3DButton(
+                            text = "فتح التطبيق على Google Play",
+                            goldPrimary = playStatus.first,
+                            testTag = "settings_open_play_store_button",
+                            onClick = { GooglePlayHelper.openAppInPlayStore(context) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 // Direct GitHub Releases Auto-Updater Section
@@ -770,6 +929,11 @@ fun SettingsScreen(
                 FixedDuaFooterCard()
                 Spacer(modifier = Modifier.height(14.dp))
             }
+
+            EmeraldSectionBottomBar(
+                onHome = onBack,
+                onSettings = null
+            )
         }
     }
 }

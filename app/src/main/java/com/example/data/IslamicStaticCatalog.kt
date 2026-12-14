@@ -51,73 +51,45 @@ object IslamicStaticCatalog {
     val adhanVoices: List<AdhanVoiceInfo> = listOf(
         AdhanVoiceInfo(
             id = "makkah",
-            nameAr = "أذان الحرم المكي الشريف",
-            styleAr = "نداء مهيب وقوي من المسجد الحرام",
-            streamUrl = "https://www.islamcan.com/audio/adhan/azan1.mp3",
-            attributionAr = "تسجيل صوتي عام من رحاب مكة المكرمة"
+            nameAr = "أذان الشيخ مشاري راشد العفاسي (مدمج بدون إنترنت)",
+            styleAr = "يعمل تلقائياً بدون إنترنت • صوت ندي خاشع (٠٣:٣٥)",
+            streamUrl = "https://cdn.aladhan.com/audio/adhans/a4.mp3",
+            attributionAr = "تسجيل صوتي مدمج بالكامل ويعمل دون اتصال بالشبكة"
         ),
         AdhanVoiceInfo(
-            id = "madinah",
-            nameAr = "أذان المسجد النبوي الشريف",
-            styleAr = "نبرة مدنية هادئة تملأ القلب سكينة",
-            streamUrl = "https://www.islamcan.com/audio/adhan/azan2.mp3",
-            attributionAr = "تسجيل صوتي عام من المسجد النبوي"
+            id = "nafees_adhan",
+            nameAr = "أذان الشيخ أحمد النفيس",
+            styleAr = "نداء هادئ رصين ومؤثر",
+            streamUrl = "https://cdn.aladhan.com/audio/adhans/a1.mp3",
+            attributionAr = "تسجيل صوتي للأذان بصوت القارئ أحمد النفيس"
         ),
         AdhanVoiceInfo(
-            id = "aqsa",
-            nameAr = "أذان المسجد الأقصى المبارك",
-            styleAr = "نداء مقدس بنبرة شجية أصيلة",
-            streamUrl = "https://www.islamcan.com/audio/adhan/azan3.mp3",
-            attributionAr = "تسجيل صوتي للأذان على النمط المقدسي"
+            id = "ozcan_adhan",
+            nameAr = "أذان الحافظ مصطفى أوزجان",
+            styleAr = "أداء تركي حجازي متقن ومهيب",
+            streamUrl = "https://cdn.aladhan.com/audio/adhans/a2.mp3",
+            attributionAr = "تسجيل صوتي للأذان بأداء الحافظ مصطفى أوزجان"
         ),
         AdhanVoiceInfo(
-            id = "abdulbasit_adhan",
-            nameAr = "الشيخ عبد الباسط عبد الصمد",
-            styleAr = "أداء مصري أصيل رخيم مهيب",
-            streamUrl = "https://www.islamcan.com/audio/adhan/azan6.mp3",
-            attributionAr = "صوت القارئ المصري الراحل الشيخ عبد الباسط عبد الصمد"
+            id = "alafasy_adhan_2",
+            nameAr = "أذان الشيخ مشاري العفاسي (النسخة الثانية)",
+            styleAr = "نبرة واضحة ومريحة للقلب",
+            streamUrl = "https://cdn.aladhan.com/audio/adhans/a7.mp3",
+            attributionAr = "تسجيل صوتي ثانٍ بصوت الشيخ مشاري راشد العفاسي"
         ),
         AdhanVoiceInfo(
-            id = "husary_adhan",
-            nameAr = "الشيخ محمود خليل الحصري",
-            styleAr = "نطق متقن ونبرة وقورة هادئة",
-            streamUrl = "https://www.islamcan.com/audio/adhan/azan7.mp3",
-            attributionAr = "أداء منسوب لمدرسة التلاوة المصرية المتقنة"
+            id = "alafasy_adhan_3",
+            nameAr = "أذان الشيخ مشاري العفاسي (النسخة الثالثة)",
+            styleAr = "نداء هادئ وممتد بصوت ندي",
+            streamUrl = "https://cdn.aladhan.com/audio/adhans/a9.mp3",
+            attributionAr = "تسجيل صوتي ثالث بصوت الشيخ مشاري راشد العفاسي"
         ),
         AdhanVoiceInfo(
-            id = "refaat_adhan",
-            nameAr = "النمط المصري الكلاسيكي (الشيخ محمد رفعت)",
-            styleAr = "روحانية القاهرة القديمة وخشوع الفجر",
-            streamUrl = "https://www.islamcan.com/audio/adhan/azan8.mp3",
-            attributionAr = "أداء مصري كلاسيكي هادئ"
-        ),
-        AdhanVoiceInfo(
-            id = "alafasy_adhan",
-            nameAr = "الشيخ مشاري راشد العفاسي",
-            styleAr = "صوت ندي خاشع واضح ومريح",
-            streamUrl = "https://www.islamcan.com/audio/adhan/azan11.mp3",
-            attributionAr = "تسجيل صوتي معروف للشيخ مشاري العفاسي"
-        ),
-        AdhanVoiceInfo(
-            id = "mulla_makkah",
-            nameAr = "الشيخ علي أحمد ملا (أسلوب الحرم)",
-            styleAr = "صدى حجازي شهير في التكبير والنداء",
-            streamUrl = "https://www.islamcan.com/audio/adhan/azan4.mp3",
-            attributionAr = "نداء حجازي على غرار أذان الحرم"
-        ),
-        AdhanVoiceInfo(
-            id = "qatami_adhan",
-            nameAr = "الشيخ ناصر القطامي",
-            styleAr = "نبرة دافئة هادئة مريحة للأذن",
-            streamUrl = "https://www.islamcan.com/audio/adhan/azan12.mp3",
-            attributionAr = "تسجيل أذان معاصر بصوت ندي"
-        ),
-        AdhanVoiceInfo(
-            id = "takbir_haram",
-            nameAr = "تكبيرات الحرم الشريف",
-            styleAr = "الله أكبر الله أكبر لا إله إلا الله",
-            streamUrl = "https://www.islamcan.com/audio/takbir/takbir1.mp3",
-            attributionAr = "تكبيرات جامعة للأعياد والمناسبات"
+            id = "zahrani_adhan",
+            nameAr = "أذان الشيخ منصور الزهراني",
+            styleAr = "أداء حجازي خاشع متزن",
+            streamUrl = "https://cdn.aladhan.com/audio/adhans/a11-mansour-al-zahrani.mp3",
+            attributionAr = "تسجيل صوتي للأذان بصوت منصور الزهراني"
         )
     )
 
@@ -576,6 +548,9 @@ object IslamicStaticCatalog {
     val bundledSurahTafsir: Map<Int, List<TafsirEntry>> = OfflineTafsirAndDuaCatalog.bundledSurahTafsir
 
     val prayerCurriculumSteps: List<PrayerLessonStep> = PrayerCurriculumCatalog.steps
+
+    fun getPrayerStepsFor(prayer: com.example.model.ObligatoryPrayerGuide): List<PrayerLessonStep> =
+        PrayerCurriculumCatalog.buildPrayerSteps(prayer)
 
     fun searchOfflineSemanticDuaAndHadith(query: String): OfflineSemanticSearchResult =
         OfflineTafsirAndDuaCatalog.searchSemantic(query, hadiths)

@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +71,7 @@ import com.example.R
 import com.example.data.IslamicStaticCatalog
 import com.example.data.PrayerTimeCalculator
 import com.example.data.SoundEngine
+import com.example.model.AiDeliveryMode
 import com.example.model.DailySchedule
 import com.example.model.DuaRecommendationResult
 import com.example.model.DuaTimingGuidance
@@ -109,6 +111,8 @@ fun DuaScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit = {}
 ) {
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = مستشار الدعاء, 1 = الأدعية المأثورة
+    var aiMode by remember { mutableStateOf(AiDeliveryMode.READ) }
     var needInput by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(IslamicStaticCatalog.duaCategoryPills.first()) }
     var voiceNotice by remember { mutableStateOf<String?>(null) }
@@ -120,6 +124,7 @@ fun DuaScreen(
         onResult = { spoken ->
             voiceNotice = null
             needInput = spoken
+            activeTab = 0
             onFindDuas(spoken)
         },
         onUnavailable = { msg -> voiceNotice = msg }
@@ -160,93 +165,129 @@ fun DuaScreen(
                 contentPadding = PaddingValues(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Glowing Gold Search / Need Pill Bar ("البحث عن دعاء")
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = EmeraldCardElevated.copy(alpha = 0.92f),
-                        border = BorderStroke(1.5.dp, BrightGold),
-                        shadowElevation = 8.dp,
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                            OutlinedTextField(
-                                value = needInput,
-                                onValueChange = { needInput = it },
-                                placeholder = { Text("اكتب مشكلتك أو حاجتك (مثلاً: أنا قلق، ضيق رزق، قبل النوم)...", color = SoftChampagne) },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Search, contentDescription = null, tint = BrightGold)
-                                },
-                                trailingIcon = {
-                                    IconButton(
-                                        onClick = startVoiceInput,
-                                        modifier = Modifier.size(48.dp).testTag("dua_voice_input_button")
-                                    ) {
-                                        Icon(Icons.Filled.Mic, contentDescription = "إدخال صوتي للدعاء", tint = BrightGold)
-                                    }
-                                },
-                                singleLine = true,
+                        listOf("مستشار الدعاء" to 0, "الأدعية المأثورة" to 1).forEach { (label, idx) ->
+                            val selected = activeTab == idx
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) RoyalGold else EmeraldCardElevated,
+                                border = BorderStroke(1.2.dp, BrightGold),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("dua_need_input"),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = BrightGold,
-                                    unfocusedBorderColor = DeepBronzeGold,
-                                    focusedTextColor = IvoryText,
-                                    unfocusedTextColor = IvoryText
+                                    .weight(1f)
+                                    .clickable { activeTab = idx }
+                                    .testTag("dua_tab_$idx")
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) EmeraldDeep else SoftChampagne,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp)
                                 )
-                            )
-                            if (voiceNotice != null) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(voiceNotice.orEmpty(), color = SoftChampagne, fontSize = 11.5.sp)
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Royal3DButton(
-                                text = "ترشيح الأدعية والأحاديث لحاجتي",
-                                icon = Icons.Filled.VolunteerActivism,
-                                testTag = "dua_submit_button",
-                                onClick = {
-                                    val query = needInput.ifBlank { selectedCategory }
-                                    onFindDuas(query)
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
                     }
                 }
 
-                // Populated Rounded Gold-Bordered Category Pills (all 9 categories)
-                item {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        maxItemsInEachRow = 3
-                    ) {
-                        IslamicStaticCatalog.duaCategoryPills.forEach { cat ->
-                            val isSelected = selectedCategory == cat
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isSelected) RoyalGold else EmeraldSurface.copy(alpha = 0.94f),
-                                border = BorderStroke(1.2.dp, if (isSelected) BrightGold else RoyalGold.copy(alpha = 0.75f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        selectedCategory = cat
-                                        needInput = ""
-                                        onFindDuas(cat)
-                                    }
-                            ) {
-                                Text(
-                                    text = cat,
-                                    color = if (isSelected) EmeraldDeep else SoftChampagne,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.5.sp,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                // Glowing Gold Search / Need Pill Bar ("البحث عن دعاء")
+                if (activeTab == 0) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(26.dp),
+                            color = EmeraldCardElevated.copy(alpha = 0.92f),
+                            border = BorderStroke(1.5.dp, BrightGold),
+                            shadowElevation = 8.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                OutlinedTextField(
+                                    value = needInput,
+                                    onValueChange = { needInput = it },
+                                    placeholder = { Text("اكتب مشكلتك أو حاجتك (مثلاً: أنا قلق، ضيق رزق، قبل النوم)...", color = SoftChampagne) },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Search, contentDescription = null, tint = BrightGold)
+                                    },
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = startVoiceInput,
+                                            modifier = Modifier.size(48.dp).testTag("dua_voice_input_button")
+                                        ) {
+                                            Icon(Icons.Filled.Mic, contentDescription = "إدخال صوتي للدعاء", tint = BrightGold)
+                                        }
+                                    },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("dua_need_input"),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = BrightGold,
+                                        unfocusedBorderColor = DeepBronzeGold,
+                                        focusedTextColor = IvoryText,
+                                        unfocusedTextColor = IvoryText
+                                    )
                                 )
+                                if (voiceNotice != null) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(voiceNotice.orEmpty(), color = SoftChampagne, fontSize = 11.5.sp)
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                AiDeliveryModeSelector(
+                                    selectedMode = aiMode,
+                                    onSelectMode = { aiMode = it }
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Royal3DButton(
+                                    text = "ترشيح الأدعية والأحاديث لحاجتي",
+                                    icon = Icons.Filled.VolunteerActivism,
+                                    testTag = "dua_submit_button",
+                                    onClick = {
+                                        val query = needInput.ifBlank { selectedCategory }
+                                        onFindDuas(query)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // Populated Rounded Gold-Bordered Category Pills (all 9 categories)
+                    item {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            maxItemsInEachRow = 3
+                        ) {
+                            IslamicStaticCatalog.duaCategoryPills.forEach { cat ->
+                                val isSelected = selectedCategory == cat
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSelected) RoyalGold else EmeraldSurface.copy(alpha = 0.94f),
+                                    border = BorderStroke(1.2.dp, if (isSelected) BrightGold else RoyalGold.copy(alpha = 0.75f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable {
+                                            selectedCategory = cat
+                                            needInput = ""
+                                            onFindDuas(cat)
+                                        }
+                                ) {
+                                    Text(
+                                        text = cat,
+                                        color = if (isSelected) EmeraldDeep else SoftChampagne,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -258,7 +299,7 @@ fun DuaScreen(
                 }
 
                 // Offline Semantic Problem-Aware Result (instant, authentic, honest note if unverified)
-                if (offlineSemanticResult != null) {
+                if (activeTab == 0 && offlineSemanticResult != null) {
                     item {
                         RoyalCard(borderColor = EmeraldBright) {
                             Text(
@@ -323,7 +364,7 @@ fun DuaScreen(
                 }
 
                 // AI Result Section when active
-                when (duaResultState) {
+                if (activeTab == 0) when (duaResultState) {
                     AiTaskState.Loading -> {
                         item {
                             RoyalCard(borderColor = BrightGold) {
@@ -347,8 +388,15 @@ fun DuaScreen(
                         item {
                             RoyalCard(borderColor = BrightGold) {
                                 Text("ملخص التوجيه الإيماني لحاجتك:", color = BrightGold, fontWeight = FontWeight.Bold)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(result.situationSummary, color = SoftChampagne, lineHeight = 23.sp)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                AiAdaptiveResponseView(
+                                    responseKey = "dua_summary_${result.situationSummary.hashCode()}",
+                                    fullText = result.situationSummary,
+                                    mode = aiMode,
+                                    soundEngine = soundEngine,
+                                    gender = gender,
+                                    textColor = SoftChampagne
+                                )
                             }
                         }
                         items(result.duas) { dua ->
@@ -414,23 +462,25 @@ fun DuaScreen(
                     AiTaskState.Idle -> Unit
                 }
 
-                // Curated Dua Cards (always available offline!)
-                items(visibleCuratedDuas, key = { it.id }) { dua ->
-                    DuaOrnateCard(
-                        title = dua.title,
-                        categoryLabel = dua.categoryAr,
-                        arabicText = dua.arabicText,
-                        source = dua.source,
-                        virtue = dua.virtue,
-                        meaningAr = dua.meaningAr,
-                        relatedHadith = dua.relatedHadith,
-                        hadithGrade = dua.hadithGrade,
-                        relatedAyah = dua.relatedAyah,
-                        soundEngine = soundEngine,
-                        gender = gender,
-                        onSpeak = { onSpeakDua(dua.arabicText) },
-                        onSave = { onSaveDua(dua.title, "${dua.arabicText}\n\n${dua.virtue}", dua.source) }
-                    )
+                // Curated Dua Cards (shown in Tab 1 or when Tab 0 is idle)
+                if (activeTab == 1 || (activeTab == 0 && offlineSemanticResult == null && duaResultState is AiTaskState.Idle)) {
+                    items(visibleCuratedDuas, key = { it.id }) { dua ->
+                        DuaOrnateCard(
+                            title = dua.title,
+                            categoryLabel = dua.categoryAr,
+                            arabicText = dua.arabicText,
+                            source = dua.source,
+                            virtue = dua.virtue,
+                            meaningAr = dua.meaningAr,
+                            relatedHadith = dua.relatedHadith,
+                            hadithGrade = dua.hadithGrade,
+                            relatedAyah = dua.relatedAyah,
+                            soundEngine = soundEngine,
+                            gender = gender,
+                            onSpeak = { onSpeakDua(dua.arabicText) },
+                            onSave = { onSaveDua(dua.title, "${dua.arabicText}\n\n${dua.virtue}", dua.source) }
+                        )
+                    }
                 }
 
                 item {
@@ -581,39 +631,53 @@ private fun DuaOrnateCard(
 @Composable
 fun DailyGrowthScreen(
     city: String,
+    timeZoneId: String = "Africa/Cairo",
     prayers: List<PrayerTimeEntry>,
     questionsState: AiTaskState<List<String>>,
     scheduleState: AiTaskState<Pair<String, List<String>>>,
     savedSchedules: List<DailySchedule>,
+    soundEngine: SoundEngine? = null,
+    gender: UserGender = UserGender.MALE,
     onStartPlanning: (String) -> Unit,
     onBuildSchedule: (String) -> Unit,
     onSaveSchedule: (String, String, List<String>) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = خطة اليوم, 1 = الجداول المحفوظة
+    var aiMode by remember { mutableStateOf(AiDeliveryMode.READ) }
     var goalsInput by remember { mutableStateOf("") }
     val answersMap = remember { mutableStateMapOf<Int, String>() }
     val todayKey = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
     val nextPrayer = remember(prayers) { prayers.firstOrNull { it.isNext } ?: prayers.firstOrNull() }
-    val minsLeft = remember(prayers) { PrayerTimeCalculator.minutesUntilNextPrayer(prayers) }
+    val safeTzId = timeZoneId.ifBlank { "Africa/Cairo" }
+    val minsLeft = remember(prayers, safeTzId) {
+        PrayerTimeCalculator.minutesUntilNextPrayer(
+            prayers = prayers,
+            calendar = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone(safeTzId))
+        )
+    }
     val completionPct = remember(prayers, savedSchedules) {
         val nextIdx = prayers.indexOfFirst { it.isNext }.takeIf { it >= 0 } ?: prayers.size
         val base = ((nextIdx.toFloat() / prayers.size.coerceAtLeast(1)) * 100f).toInt()
         (base + if (savedSchedules.isNotEmpty()) 15 else 0).coerceIn(18, 100)
     }
+    DisposableEffect(Unit) {
+        onDispose { soundEngine?.stopSpeaking() }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         EmeraldIslamicBackdrop()
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
-        ) {
+        Column(modifier = Modifier.fillMaxSize()) {
             DistinctSectionTopBar(
                 title = "الازدياد المعلوماتي",
                 subtitle = "يومك المبارك بميزان الصلوات في $city",
                 accentColor = BrightGold,
-                onBack = onBack,
+                onBack = {
+                    soundEngine?.stopSpeaking()
+                    onBack()
+                },
                 trailingContent = {
                     Icon(Icons.Filled.WbSunny, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
                 }
@@ -621,206 +685,244 @@ fun DailyGrowthScreen(
 
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .padding(horizontal = 12.dp),
                 contentPadding = PaddingValues(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Center Triple Emerald-and-Gold Circular Progress Ring (fully populated!)
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier.size(164.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val strokeOuter = 5.dp.toPx()
-                                val strokeMid = 10.dp.toPx()
-                                drawCircle(
-                                    color = BrightGold,
-                                    radius = size.minDimension * 0.48f,
-                                    style = Stroke(width = 2.dp.toPx())
-                                )
-                                drawCircle(
-                                    color = EmeraldCardElevated,
-                                    radius = size.minDimension * 0.42f,
-                                    style = Stroke(width = strokeMid)
-                                )
-                                drawArc(
-                                    brush = Brush.sweepGradient(listOf(RoyalGold, BrightGold, EmeraldBright, RoyalGold)),
-                                    startAngle = -90f,
-                                    sweepAngle = 360f * (completionPct / 100f),
-                                    useCenter = false,
-                                    style = Stroke(width = strokeOuter, cap = StrokeCap.Round)
-                                )
-                                drawCircle(
-                                    color = RoyalGold.copy(alpha = 0.7f),
-                                    radius = size.minDimension * 0.35f,
-                                    style = Stroke(width = 1.5.dp.toPx())
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "$completionPct%",
-                                    style = MaterialTheme.typography.headlineLarge.copy(
-                                        fontFamily = AmiriFontFamily,
-                                        color = BrightGold,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 30.sp
-                                    )
-                                )
-                                Text(
-                                    text = nextPrayer?.let { "القادمة: ${it.nameAr}" } ?: "تنظيم اليوم",
-                                    color = SoftChampagne,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "بعد ${minsLeft} د",
-                                    color = EmeraldBright,
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 5 Populated Emerald Gold-Bordered Prayer Pills
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        prayers.take(5).forEach { p ->
+                        listOf("خطة اليوم" to 0, "الجداول المحفوظة (${savedSchedules.size})" to 1).forEach { (label, idx) ->
+                            val selected = activeTab == idx
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = if (p.isNext) RoyalGold else EmeraldCardElevated,
+                                color = if (selected) RoyalGold else EmeraldCardElevated,
                                 border = BorderStroke(1.2.dp, BrightGold),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { activeTab = idx }
+                                    .testTag("growth_tab_$idx")
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) EmeraldDeep else SoftChampagne,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (activeTab == 0) {
+                    // Center Triple Emerald-and-Gold Circular Progress Ring (fully populated!)
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier.size(164.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val strokeOuter = 5.dp.toPx()
+                                    val strokeMid = 10.dp.toPx()
+                                    drawCircle(
+                                        color = BrightGold,
+                                        radius = size.minDimension * 0.48f,
+                                        style = Stroke(width = 2.dp.toPx())
+                                    )
+                                    drawCircle(
+                                        color = EmeraldCardElevated,
+                                        radius = size.minDimension * 0.42f,
+                                        style = Stroke(width = strokeMid)
+                                    )
+                                    drawArc(
+                                        brush = Brush.sweepGradient(listOf(RoyalGold, BrightGold, EmeraldBright, RoyalGold)),
+                                        startAngle = -90f,
+                                        sweepAngle = 360f * (completionPct / 100f),
+                                        useCenter = false,
+                                        style = Stroke(width = strokeOuter, cap = StrokeCap.Round)
+                                    )
+                                    drawCircle(
+                                        color = RoyalGold.copy(alpha = 0.7f),
+                                        radius = size.minDimension * 0.35f,
+                                        style = Stroke(width = 1.5.dp.toPx())
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
-                                        text = p.nameAr,
-                                        color = if (p.isNext) EmeraldDeep else BrightGold,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.5.sp,
-                                        maxLines = 1
+                                        text = "$completionPct%",
+                                        style = MaterialTheme.typography.headlineLarge.copy(
+                                            fontFamily = AmiriFontFamily,
+                                            color = BrightGold,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 30.sp
+                                        )
                                     )
                                     Text(
-                                        text = p.timeFormatted,
-                                        color = if (p.isNext) EmeraldDeep else IvoryText,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
+                                        text = nextPrayer?.let { "القادمة: ${it.nameAr}" } ?: "تنظيم اليوم",
+                                        color = SoftChampagne,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "بعد ${minsLeft} د",
+                                        color = EmeraldBright,
+                                        fontSize = 11.sp
                                     )
                                 }
                             }
                         }
                     }
-                }
 
-                // 2x2 Grid of Ornate Emerald Corner-Flourish Square Cards (all 4 filled!)
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // 5 Populated Emerald Gold-Bordered Prayer Pills
+                    item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            GrowthFeatureSquareCard(
-                                icon = Icons.Filled.RadioButtonChecked,
-                                title = "أهدافي اليومية",
-                                detail = if (goalsInput.isBlank()) "حدّد مهام العمل والعبادة اليومية" else goalsInput,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    if (goalsInput.isBlank()) {
-                                        goalsInput = "قراءة ورد القرآن، إنجاز العمل الصباحي، صلة الرحم"
+                            prayers.take(5).forEach { p ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (p.isNext) RoyalGold else EmeraldCardElevated,
+                                    border = BorderStroke(1.2.dp, BrightGold),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = p.nameAr,
+                                            color = if (p.isNext) EmeraldDeep else BrightGold,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = p.timeFormatted,
+                                            color = if (p.isNext) EmeraldDeep else IvoryText,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
                                     }
                                 }
-                            )
-                            GrowthFeatureSquareCard(
-                                icon = Icons.Filled.Star,
-                                title = "الربط بالصلوات",
-                                detail = "توزيع المهام بين الفجر والظهر والعصر والمغرب والعشاء",
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    val seed = goalsInput.ifBlank { "حفظ صفحة قرآن، إنجاز المهام اليومية، ساعة للأسرة" }
-                                    goalsInput = seed
-                                    answersMap.clear()
-                                    onStartPlanning(seed)
-                                }
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            GrowthFeatureSquareCard(
-                                icon = Icons.Filled.Bookmark,
-                                title = "جداول محفوظة",
-                                detail = "${savedSchedules.size} جدول محفوظ في خزانة التنظيم",
-                                modifier = Modifier.weight(1f),
-                                onClick = {}
-                            )
-                            GrowthFeatureSquareCard(
-                                icon = Icons.AutoMirrored.Filled.MenuBook,
-                                title = "الورد والمعرفة",
-                                detail = "صفحتان قرآن + أذكار الصباح والمساء + معلومة يومية",
-                                modifier = Modifier.weight(1f),
-                                onClick = {}
-                            )
+                            }
                         }
                     }
-                }
 
-                // Smart AI Daily Planner Card
-                item {
-                    RoyalCard(borderColor = BrightGold) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, tint = BrightGold)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("خطّط يومك حول الصلوات الخمس", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                    // 2x2 Grid of Ornate Emerald Corner-Flourish Square Cards (all 4 filled!)
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                GrowthFeatureSquareCard(
+                                    icon = Icons.Filled.RadioButtonChecked,
+                                    title = "أهدافي اليومية",
+                                    detail = if (goalsInput.isBlank()) "حدّد مهام العمل والعبادة اليومية" else goalsInput,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        if (goalsInput.isBlank()) {
+                                            goalsInput = "قراءة ورد القرآن، إنجاز العمل الصباحي، صلة الرحم"
+                                        }
+                                    }
+                                )
+                                GrowthFeatureSquareCard(
+                                    icon = Icons.Filled.Star,
+                                    title = "الربط بالصلوات",
+                                    detail = "توزيع المهام بين الفجر والظهر والعصر والمغرب والعشاء",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        val seed = goalsInput.ifBlank { "حفظ صفحة قرآن، إنجاز المهام اليومية، ساعة للأسرة" }
+                                        goalsInput = seed
+                                        answersMap.clear()
+                                        onStartPlanning(seed)
+                                    }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                GrowthFeatureSquareCard(
+                                    icon = Icons.Filled.Bookmark,
+                                    title = "جداول محفوظة",
+                                    detail = "${savedSchedules.size} جدول محفوظ في خزانة التنظيم",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { activeTab = 1 }
+                                )
+                                GrowthFeatureSquareCard(
+                                    icon = Icons.AutoMirrored.Filled.MenuBook,
+                                    title = "الورد والمعرفة",
+                                    detail = "صفحتان قرآن + أذكار الصباح والمساء + معلومة يومية",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {}
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "اكتب مهامك وأهدافك اليوم؛ وسنطرح عليك أسئلة ذكية لنرتب جدولك الزمني متناغماً مع مواقيت $city.",
-                            color = SoftChampagne,
-                            fontSize = 13.sp
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = goalsInput,
-                            onValueChange = { goalsInput = it },
-                            label = { Text("ما مهامك وأهدافك اليوم؟") },
-                            minLines = 2,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("growth_goals_input"),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = BrightGold,
-                                unfocusedBorderColor = DeepBronzeGold,
-                                focusedTextColor = IvoryText,
-                                unfocusedTextColor = IvoryText
+                    }
+
+                    // Smart AI Daily Planner Card
+                    item {
+                        RoyalCard(borderColor = BrightGold) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.CalendarMonth, contentDescription = null, tint = BrightGold)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("خطّط يومك حول الصلوات الخمس", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "اكتب مهامك وأهدافك اليوم؛ وسنطرح عليك أسئلة ذكية لنرتب جدولك الزمني متناغماً مع مواقيت $city.",
+                                color = SoftChampagne,
+                                fontSize = 13.sp
                             )
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Royal3DButton(
-                            text = "بدء التخطيط الذكي ليومي",
-                            icon = Icons.Filled.CalendarMonth,
-                            testTag = "growth_start_button",
-                            onClick = {
-                                answersMap.clear()
-                                onStartPlanning(goalsInput)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = goalsInput,
+                                onValueChange = { goalsInput = it },
+                                label = { Text("ما مهامك وأهدافك اليوم؟") },
+                                minLines = 2,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("growth_goals_input"),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = BrightGold,
+                                    unfocusedBorderColor = DeepBronzeGold,
+                                    focusedTextColor = IvoryText,
+                                    unfocusedTextColor = IvoryText
+                                )
+                            )
+                            if (soundEngine != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                AiDeliveryModeSelector(
+                                    selectedMode = aiMode,
+                                    onSelectMode = { aiMode = it }
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Royal3DButton(
+                                text = "بدء التخطيط الذكي ليومي",
+                                icon = Icons.Filled.CalendarMonth,
+                                testTag = "growth_start_button",
+                                onClick = {
+                                    answersMap.clear()
+                                    onStartPlanning(goalsInput)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
 
@@ -885,7 +987,7 @@ fun DailyGrowthScreen(
                     AiTaskState.Idle -> Unit
                 }
 
-                when (scheduleState) {
+                if (activeTab == 0) when (scheduleState) {
                     AiTaskState.Loading -> {
                         item {
                             RoyalCard(borderColor = BrightGold) {
@@ -909,8 +1011,19 @@ fun DailyGrowthScreen(
                         item {
                             RoyalCard(borderColor = BrightGold) {
                                 Text("جدولك اليومي المبارك", style = MaterialTheme.typography.titleLarge, color = BrightGold)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(summary, color = SoftChampagne, lineHeight = 21.sp)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                if (soundEngine != null) {
+                                    AiAdaptiveResponseView(
+                                        responseKey = "growth_${summary.hashCode()}",
+                                        fullText = "$summary\n\n${slots.joinToString(" • ")}",
+                                        mode = aiMode,
+                                        soundEngine = soundEngine,
+                                        gender = gender,
+                                        textColor = SoftChampagne
+                                    )
+                                } else {
+                                    Text(summary, color = SoftChampagne, lineHeight = 21.sp)
+                                }
                                 Spacer(modifier = Modifier.height(10.dp))
                                 slots.forEach { slot ->
                                     Surface(
@@ -941,17 +1054,29 @@ fun DailyGrowthScreen(
                     AiTaskState.Idle -> Unit
                 }
 
-                if (savedSchedules.isNotEmpty()) {
-                    item {
-                        Text("جداولك المحفوظة", style = MaterialTheme.typography.titleMedium, color = BrightGold)
-                    }
-                    items(savedSchedules, key = { it.id }) { sched ->
-                        RoyalCard(borderColor = RoyalGold.copy(alpha = 0.7f)) {
-                            Text("جدول ${sched.dateKey}", color = BrightGold, fontWeight = FontWeight.Bold)
-                            Text(sched.summary, color = SoftChampagne, fontSize = 13.sp)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            sched.tasks.forEach { t ->
-                                Text("• $t", color = IvoryText, fontSize = 13.sp)
+                if (activeTab == 1) {
+                    if (savedSchedules.isEmpty()) {
+                        item {
+                            RoyalCard(borderColor = RoyalGold) {
+                                Text(
+                                    text = "لا توجد جداول محفوظة بعد. خطط ليومك من تبويب «خطة اليوم» ثم احفظ الجدول هنا.",
+                                    color = SoftChampagne,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    } else {
+                        item {
+                            Text("جداولك المحفوظة", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                        }
+                        items(savedSchedules, key = { it.id }) { sched ->
+                            RoyalCard(borderColor = RoyalGold.copy(alpha = 0.7f)) {
+                                Text("جدول ${sched.dateKey}", color = BrightGold, fontWeight = FontWeight.Bold)
+                                Text(sched.summary, color = SoftChampagne, fontSize = 13.sp)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                sched.tasks.forEach { t ->
+                                    Text("• $t", color = IvoryText, fontSize = 13.sp)
+                                }
                             }
                         }
                     }
@@ -966,6 +1091,14 @@ fun DailyGrowthScreen(
                     )
                 }
             }
+
+            EmeraldSectionBottomBar(
+                onHome = {
+                    soundEngine?.stopSpeaking()
+                    onBack()
+                },
+                onSettings = onOpenSettings
+            )
         }
     }
 }

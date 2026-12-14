@@ -66,6 +66,8 @@ import com.example.data.PrayerTimeCalculator
 import com.example.model.AppSection
 import com.example.model.PrayerTimeEntry
 import com.example.model.UserProfile
+import java.util.Calendar
+import java.util.TimeZone
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
@@ -85,7 +87,13 @@ fun HomeDashboardScreen(
 ) {
     val sectionPairs = remember { AppSection.entries.chunked(2) }
     val nextPrayer = remember(prayers) { prayers.firstOrNull { it.isNext } }
-    val minsLeft = remember(prayers) { PrayerTimeCalculator.minutesUntilNextPrayer(prayers) }
+    val tzId = profile?.locationTimeZoneId?.takeIf { it.isNotBlank() } ?: "Africa/Cairo"
+    val minsLeft = remember(prayers, tzId) {
+        PrayerTimeCalculator.minutesUntilNextPrayer(
+            prayers = prayers,
+            calendar = Calendar.getInstance(TimeZone.getTimeZone(tzId))
+        )
+    }
     val hoursLeft = minsLeft / 60
     val remMins = minsLeft % 60
     val countdownLabel = if (hoursLeft > 0) "${hoursLeft} س و ${remMins} د" else "${remMins} دقيقة"

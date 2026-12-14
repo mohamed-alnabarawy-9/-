@@ -421,6 +421,24 @@ data class OfflineSemanticSearchResult(
     val honestyNoteAr: String
 )
 
+enum class AiDeliveryMode(val labelAr: String) {
+    READ("قراءة"),
+    LISTEN("استماع")
+}
+
+enum class ObligatoryPrayerGuide(
+    val id: String,
+    val nameAr: String,
+    val rakaatCount: Int,
+    val rakaatSummaryAr: String
+) {
+    FAJR("fajr", "صلاة الفجر", 2, "ركعتان جهريتان (وقبلهما ركعتا الفجر سنة مؤكدة)"),
+    DHUHR("dhuhr", "صلاة الظهر", 4, "أربع ركعات سرية بتشهد أوسط وتشهد أخير"),
+    ASR("asr", "صلاة العصر", 4, "أربع ركعات سرية بتشهد أوسط وتشهد أخير"),
+    MAGHRIB("maghrib", "صلاة المغرب", 3, "ثلاث ركعات (الأوليان جهريتان والثالثة سرية)"),
+    ISHA("isha", "صلاة العشاء", 4, "أربع ركعات (الأوليان جهريتان والثالثة والرابعة سريتان)")
+}
+
 enum class AppSection(
     val route: String,
     val titleAr: String,

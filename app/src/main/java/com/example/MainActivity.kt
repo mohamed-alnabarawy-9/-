@@ -357,6 +357,7 @@ fun AppNavigation() {
                         composable(AppSection.LEARN_PRAYER.route) {
                             LearnPrayerScreen(
                                 soundEngine = soundEngine,
+                                gender = gender,
                                 onSaveLesson = { step ->
                                     userVm.saveItemToVault(
                                         category = SavedCategory.CORRECTION,
@@ -365,7 +366,8 @@ fun AppNavigation() {
                                         reference = step.sourceAr
                                     )
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
 
@@ -453,6 +455,7 @@ fun AppNavigation() {
                                 visualTafsirState = tafsirState,
                                 surahTafsirState = mappedSurahTafsirState,
                                 soundEngine = soundEngine,
+                                gender = gender,
                                 onSelectSurah = { s ->
                                     tafsirTargetSurah = s
                                     userVm.loadSurah(s)
@@ -472,7 +475,8 @@ fun AppNavigation() {
                                 onSaveTafsir = { title, content, ref ->
                                     userVm.saveItemToVault(SavedCategory.QURAN, title, content, ref)
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
 
@@ -495,6 +499,7 @@ fun AppNavigation() {
                                 recordingSeconds = recSecs,
                                 hasRecordedAudio = hasRec,
                                 recitationState = recState,
+                                soundEngine = soundEngine,
                                 userName = profile.displayName,
                                 gender = gender,
                                 onSelectSurah = { userVm.loadSurah(it) },
@@ -517,7 +522,8 @@ fun AppNavigation() {
                                 onSaveResult = { title, content, ref ->
                                     userVm.saveItemToVault(SavedCategory.QURAN, title, content, ref)
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
 
@@ -544,6 +550,8 @@ fun AppNavigation() {
                                 recordingSeconds = recSecs,
                                 hasRecordedAudio = hasRec,
                                 voiceQualityState = vqState,
+                                soundEngine = soundEngine,
+                                gender = gender,
                                 onSelectSurah = { userVm.loadSurah(it) },
                                 onPlayReferenceAyah = { ayah ->
                                     userVm.playAyahRecitation(ayah, reciter, autoContinue = false)
@@ -567,7 +575,8 @@ fun AppNavigation() {
                                 onSaveResult = { title, content, ref ->
                                     userVm.saveItemToVault(SavedCategory.QURAN, title, content, ref)
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
 
@@ -576,6 +585,7 @@ fun AppNavigation() {
                             ConceptCorrectionScreen(
                                 conceptCheckState = checkState,
                                 soundEngine = soundEngine,
+                                gender = gender,
                                 onVerifyConcept = { aiVm.verifyDailyConcept(it) },
                                 onSaveCorrection = { item ->
                                     userVm.saveItemToVault(
@@ -585,7 +595,8 @@ fun AppNavigation() {
                                         reference = item.evidence
                                     )
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
 
@@ -599,6 +610,7 @@ fun AppNavigation() {
                                 facts = facts,
                                 aiRefreshState = refreshState,
                                 soundEngine = soundEngine,
+                                gender = gender,
                                 onCheckMidnightRefresh = { aiVm.checkMidnightRefresh() },
                                 onRefreshWithAi = { aiVm.refreshDailyFactsWithAi() },
                                 onSaveFact = { fact ->
@@ -609,7 +621,8 @@ fun AppNavigation() {
                                         reference = fact.evidence
                                     )
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
 
@@ -635,7 +648,8 @@ fun AppNavigation() {
                                         reference = "قسم اسأل الشيخ — الدين الإسلامي"
                                     )
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
 
@@ -650,7 +664,8 @@ fun AppNavigation() {
                                 onSaveHadith = { title, content, ref ->
                                     userVm.saveItemToVault(SavedCategory.HADITH, title, content, ref)
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
 
@@ -682,10 +697,13 @@ fun AppNavigation() {
                             val schedState by aiVm.generatedScheduleState.collectAsStateWithLifecycle()
                             DailyGrowthScreen(
                                 city = profile.locationCity,
+                                timeZoneId = profile.locationTimeZoneId.ifBlank { "Africa/Cairo" },
                                 prayers = prayers,
                                 questionsState = qsState,
                                 scheduleState = schedState,
                                 savedSchedules = schedules,
+                                soundEngine = soundEngine,
+                                gender = gender,
                                 onStartPlanning = { goals ->
                                     aiVm.startDailyPlanning(goals, profile.displayName, gender)
                                 },
@@ -701,7 +719,8 @@ fun AppNavigation() {
                                 onSaveSchedule = { dateKey, summary, tasks ->
                                     userVm.saveSchedule(dateKey, summary, tasks)
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
 
@@ -722,8 +741,8 @@ fun AppNavigation() {
                                 },
                                 onDownloadAdhan = { voice -> userVm.downloadAdhanOffline(voice) },
                                 onDeleteOfflineAdhan = { voiceId -> userVm.deleteOfflineAdhan(voiceId) },
-                                onTriggerPrayerWakeAlert = { p, url ->
-                                    userVm.triggerPrayerAlertPreview(p, url)
+                                onTriggerPrayerWakeAlert = { p, url, voiceId ->
+                                    userVm.triggerPrayerAlertPreview(p, url, voiceId)
                                 },
                                 onRequestSpokenBenefit = { prayerName ->
                                     aiVm.speakPrayerBenefits(profile.displayName, gender, prayerName)
@@ -742,6 +761,11 @@ fun AppNavigation() {
                 // Fullscreen "قوم صلي" Ornate Mosque Prayer Wake Alert Overlay (matching d6a2b190.jpeg)
                 val activeAlert = prayerWakeAlert
                 if (activeAlert != null) {
+                    val alertProgress by userVm.audioProgress.collectAsStateWithLifecycle()
+                    val syncedPhrase = SoundEngine.computeAdhanPhraseForProgress(
+                        fraction = alertProgress,
+                        isFajr = activeAlert.id == "fajr"
+                    )
                     Dialog(
                         onDismissRequest = { userVm.dismissPrayerWakeAlert() },
                         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -796,15 +820,31 @@ fun AppNavigation() {
                                     )
                                     Spacer(modifier = Modifier.height(12.dp))
                                     Text(
-                                        text = "اللَّهُ أَكْبَرُ",
+                                        text = "اللَّهُ أَكْبَرُ، اللَّهُ أَكْبَرُ",
                                         style = MaterialTheme.typography.displayLarge.copy(
                                             fontFamily = AmiriFontFamily,
                                             color = BrightGold,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 48.sp
+                                            fontSize = 38.sp
                                         ),
                                         textAlign = TextAlign.Center
                                     )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = EmeraldDeep.copy(alpha = 0.85f),
+                                        border = BorderStroke(1.dp, RoyalGold)
+                                    ) {
+                                        Text(
+                                            text = syncedPhrase,
+                                            fontFamily = AmiriFontFamily,
+                                            color = SoftChampagne,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 18.sp,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
 
                                 // Ornate Golden Filigree Center Frame

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,14 +46,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.IslamicStaticCatalog
 import com.example.data.SoundEngine
+import com.example.model.AiDeliveryMode
+import com.example.model.ObligatoryPrayerGuide
 import com.example.model.PrayerLessonGroup
 import com.example.model.PrayerLessonStep
+import com.example.model.UserGender
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
@@ -71,28 +74,51 @@ import com.example.ui.theme.SoftChampagne
 @Composable
 fun LearnPrayerScreen(
     soundEngine: SoundEngine,
+    gender: UserGender = UserGender.MALE,
     onSaveLesson: (PrayerLessonStep) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
+    // 0 = صلوات الفريضة خطوة بخطوة (الفجر..العشاء), 1 = دروس الوضوء والشروط والأخطاء (١٧ درساً)
+    var primaryTab by remember { mutableIntStateOf(0) }
+    var selectedPrayer by remember { mutableStateOf(ObligatoryPrayerGuide.FAJR) }
     var selectedGroup by remember { mutableStateOf(PrayerLessonGroup.ALL) }
+    var deliveryMode by remember { mutableStateOf(AiDeliveryMode.READ) }
+
     DisposableEffect(Unit) {
         onDispose { soundEngine.stopSpeaking() }
     }
-    val allSteps = IslamicStaticCatalog.prayerCurriculumSteps
-    val filteredSteps = remember(selectedGroup) {
-        if (selectedGroup == PrayerLessonGroup.ALL) allSteps
-        else allSteps.filter { it.group == selectedGroup }
+
+    val prayerSteps = remember(selectedPrayer) {
+        IslamicStaticCatalog.getPrayerStepsFor(selectedPrayer)
     }
-    var selectedStepId by remember { mutableIntStateOf(allSteps.first().id) }
-    val currentStep = filteredSteps.firstOrNull { it.id == selectedStepId } ?: filteredSteps.first()
-    val currentIdxInFiltered = filteredSteps.indexOfFirst { it.id == currentStep.id }.coerceAtLeast(0)
+    val generalSteps = IslamicStaticCatalog.prayerCurriculumSteps
+    val filteredGeneralSteps = remember(selectedGroup) {
+        if (selectedGroup == PrayerLessonGroup.ALL) generalSteps
+        else generalSteps.filter { it.group == selectedGroup }
+    }
+
+    var selectedStepId by remember(primaryTab, selectedPrayer, selectedGroup) {
+        mutableIntStateOf(
+            if (primaryTab == 0) prayerSteps.first().id else filteredGeneralSteps.first().id
+        )
+    }
+
+    val activeStepList = if (primaryTab == 0) prayerSteps else filteredGeneralSteps
+    val currentStep = activeStepList.firstOrNull { it.id == selectedStepId } ?: activeStepList.first()
+    val currentIdxInList = activeStepList.indexOfFirst { it.id == currentStep.id }.coerceAtLeast(0)
 
     val checkedMap = remember { mutableStateMapOf<String, Boolean>() }
 
     val illustrationRes = when (currentStep.illustrationKey) {
         "wudu" -> R.drawable.img_learn_wudu_1797165157629
-        "postures" -> R.drawable.img_learn_ruku_sujud_1797165157660
         "qibla" -> R.drawable.img_learn_qibla_masjid_1797165160331
+        "qiyam_takbir" -> R.drawable.img_step_qiyam_takbir
+        "ruku" -> R.drawable.img_step_ruku
+        "sujud" -> R.drawable.img_step_sujud
+        "tashahhud" -> R.drawable.img_step_tashahhud
+        "tasleem" -> R.drawable.img_step_tasleem
+        "postures" -> R.drawable.img_learn_ruku_sujud_1797165157660
         else -> R.drawable.img_illust_prayer_steps_1797073694429
     }
 
@@ -102,14 +128,10 @@ fun LearnPrayerScreen(
             overlayAlpha = 0.22f
         )
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
-        ) {
+        Column(modifier = Modifier.fillMaxSize()) {
             DistinctSectionTopBar(
                 title = "صلِّ صح",
-                subtitle = "منهج متدرج لتعلم الوضوء والصلاة الصحيحة خطوة بخطوة",
+                subtitle = "اختيار الصلاة • تسلسل مرقّم من ١ إلى النهاية • ماذا تفعل وماذا تقول",
                 accentColor = BrightGold,
                 onBack = {
                     soundEngine.stopSpeaking()
@@ -122,51 +144,137 @@ fun LearnPrayerScreen(
 
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .padding(horizontal = 12.dp),
                 contentPadding = PaddingValues(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Group filter chips
+                // Primary Mode Switcher: Obligatory Prayers Guide vs Wudu/Conditions/Mistakes Curriculum
                 item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(PrayerLessonGroup.entries) { grp ->
-                            val active = grp == selectedGroup
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            0 to "الصلوات الخمس خطوة بخطوة",
+                            1 to "الوضوء والشروط والأخطاء (١٧)"
+                        ).forEach { (tabIdx, title) ->
+                            val active = primaryTab == tabIdx
                             Surface(
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(14.dp),
                                 color = if (active) RoyalGold else EmeraldSurface,
-                                border = BorderStroke(1.dp, BrightGold),
+                                border = BorderStroke(1.2.dp, BrightGold),
                                 modifier = Modifier
+                                    .weight(1f)
                                     .clickable {
-                                        selectedGroup = grp
-                                        val firstMatch = if (grp == PrayerLessonGroup.ALL) allSteps.first() else allSteps.first { it.group == grp }
-                                        selectedStepId = firstMatch.id
+                                        soundEngine.stopSpeaking()
+                                        primaryTab = tabIdx
                                     }
-                                    .testTag("prayer_group_${grp.name.lowercase()}")
+                                    .testTag("learn_primary_tab_$tabIdx")
                             ) {
                                 Text(
-                                    text = grp.labelAr,
+                                    text = title,
                                     color = if (active) ObsidianBlack else SoftChampagne,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.5.sp,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                // 17 Step selector chips
+                if (primaryTab == 0) {
+                    // 5 Obligatory Prayers Selector Pills
+                    item {
+                        RoyalCard(borderColor = RoyalGold, contentPadding = PaddingValues(12.dp)) {
+                            Text(
+                                text = "اختر الصلاة لتطبيق خطواتها بالترتيب:",
+                                color = BrightGold,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(ObligatoryPrayerGuide.entries) { guide ->
+                                    val active = guide == selectedPrayer
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = if (active) RoyalGold else EmeraldSurface,
+                                        border = BorderStroke(1.2.dp, if (active) BrightGold else DeepBronzeGold),
+                                        modifier = Modifier
+                                            .clickable {
+                                                soundEngine.stopSpeaking()
+                                                selectedPrayer = guide
+                                            }
+                                            .testTag("learn_prayer_select_${guide.id}")
+                                    ) {
+                                        Text(
+                                            text = "${guide.nameAr.removePrefix("صلاة ")} (${guide.rakaatCount} ركعات)",
+                                            color = if (active) ObsidianBlack else SoftChampagne,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.5.sp,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = selectedPrayer.rakaatSummaryAr,
+                                color = SoftChampagne,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                } else {
+                    // General 17 Lessons Group Filter Chips
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(PrayerLessonGroup.entries) { grp ->
+                                val active = grp == selectedGroup
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (active) RoyalGold else EmeraldSurface,
+                                    border = BorderStroke(1.dp, BrightGold),
+                                    modifier = Modifier
+                                        .clickable {
+                                            soundEngine.stopSpeaking()
+                                            selectedGroup = grp
+                                            val firstMatch = if (grp == PrayerLessonGroup.ALL) generalSteps.first() else generalSteps.first { it.group == grp }
+                                            selectedStepId = firstMatch.id
+                                        }
+                                        .testTag("prayer_group_${grp.name.lowercase()}")
+                                ) {
+                                    Text(
+                                        text = grp.labelAr,
+                                        color = if (active) ObsidianBlack else SoftChampagne,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.5.sp,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Ordered Sequence Chips 1, 2, 3, 4...
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        itemsIndexed(filteredSteps) { idx, step ->
+                        itemsIndexed(activeStepList) { _, step ->
                             val isSelected = step.id == currentStep.id
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (isSelected) RoyalGold else EmeraldCardElevated,
                                 border = BorderStroke(1.1.dp, if (isSelected) BrightGold else DeepBronzeGold),
                                 modifier = Modifier
-                                    .clickable { selectedStepId = step.id }
+                                    .clickable {
+                                        soundEngine.stopSpeaking()
+                                        selectedStepId = step.id
+                                    }
                                     .testTag("prayer_step_${step.id}")
                             ) {
                                 Row(
@@ -175,7 +283,7 @@ fun LearnPrayerScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(22.dp)
+                                            .size(24.dp)
                                             .clip(CircleShape)
                                             .background(if (isSelected) EmeraldDeep else RoyalGold.copy(alpha = 0.22f)),
                                         contentAlignment = Alignment.Center
@@ -183,7 +291,7 @@ fun LearnPrayerScreen(
                                         Text(
                                             text = "${step.id}",
                                             color = BrightGold,
-                                            fontSize = 11.sp,
+                                            fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
@@ -202,7 +310,7 @@ fun LearnPrayerScreen(
                     }
                 }
 
-                // Visual Illustration Card (Responsive side-by-side + tap-to-zoom)
+                // Step Posture Illustration (Tap to zoom)
                 item {
                     ZoomableIllustrationCard(
                         drawableRes = illustrationRes,
@@ -212,7 +320,7 @@ fun LearnPrayerScreen(
                     )
                 }
 
-                // Explanation Card
+                // Clear Structured Action & Words Card: "ماذا تفعل" + "ماذا تقول"
                 item {
                     RoyalCard(borderColor = BrightGold) {
                         Row(
@@ -229,29 +337,51 @@ fun LearnPrayerScreen(
                                 ),
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = "${currentStep.id} / ${allSteps.size}",
-                                color = SoftChampagne,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = EmeraldDeep,
+                                border = BorderStroke(1.dp, RoyalGold)
+                            ) {
+                                Text(
+                                    text = "خطوة ${currentStep.id} من ${activeStepList.size}",
+                                    color = SoftChampagne,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = currentStep.explanationAr,
-                            color = IvoryText,
-                            fontSize = 15.sp,
-                            lineHeight = 25.sp
-                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = EmeraldDeep.copy(alpha = 0.72f),
+                            border = BorderStroke(0.9.dp, EmeraldBright.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "ماذا تفعل:",
+                                    color = EmeraldBright,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = currentStep.explanationAr,
+                                    color = IvoryText,
+                                    fontSize = 15.sp,
+                                    lineHeight = 25.sp
+                                )
+                            }
+                        }
                     }
                 }
 
-                // Exact Adhkar Card
                 if (currentStep.exactAdhkarAr.isNotEmpty()) {
                     item {
                         OrnateParchmentCard(borderColor = RoyalGold) {
                             Text(
-                                text = "الأذكار والصيغ المأثورة:",
+                                text = "ماذا تقول (الأذكار والأدعية المأثورة):",
                                 color = EmeraldDeep,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp
@@ -271,7 +401,34 @@ fun LearnPrayerScreen(
                     }
                 }
 
-                // Interactive Practical Checklist
+                // Listen vs Read Synchronized Narration Card
+                item {
+                    RoyalCard(borderColor = RoyalGold) {
+                        Text(
+                            text = "طريقة عرض الشرح الصوتي:",
+                            color = BrightGold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        AiDeliveryModeSelector(
+                            selectedMode = deliveryMode,
+                            onSelectMode = { deliveryMode = it }
+                        )
+                        if (deliveryMode == AiDeliveryMode.LISTEN) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            AiAdaptiveResponseView(
+                                responseKey = "learn_${primaryTab}_${selectedPrayer.id}_${currentStep.id}",
+                                fullText = currentStep.spokenScriptAr,
+                                mode = deliveryMode,
+                                soundEngine = soundEngine,
+                                gender = gender
+                            )
+                        }
+                    }
+                }
+
+                // Practical Mastery Checklist
                 item {
                     RoyalCard(borderColor = EmeraldBright.copy(alpha = 0.7f)) {
                         Text(
@@ -282,7 +439,7 @@ fun LearnPrayerScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         currentStep.checklistAr.forEachIndexed { idx, itemText ->
-                            val key = "${currentStep.id}_$idx"
+                            val key = "${primaryTab}_${selectedPrayer.id}_${currentStep.id}_$idx"
                             val checked = checkedMap[key] == true
                             Row(
                                 modifier = Modifier
@@ -310,7 +467,7 @@ fun LearnPrayerScreen(
                     }
                 }
 
-                // Fiqh Note & Authentic Source
+                // Credible Jurisprudential Differences & Authentic Source
                 item {
                     RoyalCard(
                         borderColor = RoyalGold.copy(alpha = 0.75f),
@@ -319,7 +476,7 @@ fun LearnPrayerScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Info, contentDescription = null, tint = BrightGold, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("فائدة فقهية ومصدر التوثيق", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("الاختلافات الفقهية المعتبرة والتوثيق", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
@@ -337,41 +494,36 @@ fun LearnPrayerScreen(
                     }
                 }
 
-                // Synchronized Arabic Voice Player for this Step
-                item {
-                    SynchronizedSpeechCard(
-                        title = "استمع للخطوة بصوت متزامن",
-                        textToSpeak = currentStep.spokenScriptAr,
-                        soundEngine = soundEngine
-                    )
-                }
-
-                // Prev / Next Step & Save Controls
+                // Prev / Next Step ("السابق" / "التالي") & Save Controls
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Royal3DButton(
-                            text = "السابقة",
+                            text = "السابق",
                             icon = Icons.AutoMirrored.Filled.ArrowForward,
                             goldPrimary = false,
-                            enabled = currentIdxInFiltered > 0,
+                            testTag = "learn_prev_step_button",
+                            enabled = currentIdxInList > 0,
                             onClick = {
-                                if (currentIdxInFiltered > 0) {
-                                    selectedStepId = filteredSteps[currentIdxInFiltered - 1].id
+                                if (currentIdxInList > 0) {
+                                    soundEngine.stopSpeaking()
+                                    selectedStepId = activeStepList[currentIdxInList - 1].id
                                 }
                             },
                             modifier = Modifier.weight(1f)
                         )
                         Royal3DButton(
-                            text = "التالية",
+                            text = "التالي",
                             icon = Icons.AutoMirrored.Filled.ArrowBack,
                             goldPrimary = true,
-                            enabled = currentIdxInFiltered < filteredSteps.lastIndex,
+                            testTag = "learn_next_step_button",
+                            enabled = currentIdxInList < activeStepList.lastIndex,
                             onClick = {
-                                if (currentIdxInFiltered < filteredSteps.lastIndex) {
-                                    selectedStepId = filteredSteps[currentIdxInFiltered + 1].id
+                                if (currentIdxInList < activeStepList.lastIndex) {
+                                    soundEngine.stopSpeaking()
+                                    selectedStepId = activeStepList[currentIdxInList + 1].id
                                 }
                             },
                             modifier = Modifier.weight(1f)
@@ -379,7 +531,7 @@ fun LearnPrayerScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Royal3DButton(
-                        text = "حفظ الدرس في المحفوظات",
+                        text = "حفظ الخطوة في المحفوظات",
                         icon = Icons.Filled.BookmarkAdd,
                         goldPrimary = false,
                         onClick = { onSaveLesson(currentStep) },
@@ -387,6 +539,14 @@ fun LearnPrayerScreen(
                     )
                 }
             }
+
+            EmeraldSectionBottomBar(
+                onHome = {
+                    soundEngine.stopSpeaking()
+                    onBack()
+                },
+                onSettings = onOpenSettings
+            )
         }
     }
 }

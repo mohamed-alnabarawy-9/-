@@ -352,16 +352,24 @@ class SoundEngine(context: Context) {
     // ---- Offline Adhan Downloads & Playback Resolution ----
     fun refreshDownloadedAdhanIds() {
         val ids = adhanDir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".mp3") && it.length() > 2048L }
+            ?.filter { it.isFile && it.name.endsWith(".mp3") && isValidMp3File(it) }
             ?.map { it.name.removeSuffix(".mp3") }
-            ?.toSet()
-            ?: emptySet()
+            ?.toMutableSet()
+            ?: mutableSetOf()
+        // Default Adhan (makkah) is always available offline via R.raw.adhan_default
+        ids.add("makkah")
         _downloadedAdhanIds.value = ids
     }
 
     fun isAdhanDownloadedOffline(voiceId: String): Boolean {
+        if (voiceId == "makkah") return true
         val f = File(adhanDir, "$voiceId.mp3")
-        return f.exists() && f.length() > 2048L
+        return f.exists() && isValidMp3File(f)
+    }
+
+    fun resolveOfflineAdhanFileOrNull(voiceId: String): File? {
+        val f = File(adhanDir, "$voiceId.mp3")
+        return if (f.exists() && isValidMp3File(f)) f else null
     }
 
     suspend fun downloadAdhanOffline(voiceId: String, streamUrl: String): Result<File> {
@@ -375,14 +383,18 @@ class SoundEngine(context: Context) {
                     if (!resp.isSuccessful) {
                         return@withContext Result.failure(IllegalStateException("HTTP ${resp.code}"))
                     }
+                    val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                    if ("text/html" in contentType || "text/plain" in contentType || "application/json" in contentType) {
+                        return@withContext Result.failure(IllegalStateException("المصدر لا يعيد ملف صوت صالح"))
+                    }
                     val body = resp.body ?: return@withContext Result.failure(IllegalStateException("Empty body"))
                     body.byteStream().use { input ->
                         tmp.outputStream().use { out -> input.copyTo(out) }
                     }
                 }
-                if (tmp.length() < 2048L) {
+                if (!isValidMp3File(tmp)) {
                     tmp.delete()
-                    return@withContext Result.failure(IllegalStateException("ملف الصوت غير مكتمل"))
+                    return@withContext Result.failure(IllegalStateException("ملف الصوت غير مكتمل أو غير صالح"))
                 }
                 if (target.exists()) target.delete()
                 tmp.renameTo(target)
@@ -406,11 +418,94 @@ class SoundEngine(context: Context) {
         val matchedAdhan = IslamicStaticCatalog.adhanVoices.firstOrNull { it.streamUrl == url }
         if (matchedAdhan != null) {
             val localFile = File(adhanDir, "${matchedAdhan.id}.mp3")
-            if (localFile.exists() && localFile.length() > 2048L) {
+            if (localFile.exists() && isValidMp3File(localFile)) {
                 return localFile.absolutePath
+            }
+            if (matchedAdhan.id == "makkah") {
+                return BUNDLED_ADHAN_URI_SCHEME
             }
         }
         return url
+    }
+
+    fun playAdhanVoice(
+        voiceId: String,
+        streamUrl: String,
+        onPrepared: () -> Unit = {},
+        onComplete: () -> Unit = {},
+        onErrorFallback: () -> Unit = {}
+    ) {
+        val offlineFile = resolveOfflineAdhanFileOrNull(voiceId)
+        if (offlineFile != null) {
+            playAudioUrl(offlineFile.absolutePath, onPrepared, onComplete, onErrorFallback)
+            return
+        }
+        if (voiceId == "makkah") {
+            playBundledAdhanRaw(onPrepared, onComplete, onErrorFallback)
+            return
+        }
+        playAudioUrl(
+            url = streamUrl,
+            onPrepared = onPrepared,
+            onComplete = onComplete,
+            onErrorFallback = {
+                playBundledAdhanRaw(onPrepared, onComplete, onErrorFallback)
+            }
+        )
+    }
+
+    fun playBundledAdhanRaw(
+        onPrepared: () -> Unit = {},
+        onComplete: () -> Unit = {},
+        onErrorFallback: () -> Unit = {}
+    ) {
+        stopAudioStream()
+        val token = System.currentTimeMillis()
+        activePlaylistToken = token
+        _audioProgress.value = 0f
+        try {
+            val afd = appContext.resources.openRawResourceFd(com.example.R.raw.adhan_default)
+            _isAudioStreaming.value = true
+            val player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                afd.close()
+                setOnPreparedListener {
+                    if (activePlaylistToken != token) {
+                        try { it.release() } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
+                    it.start()
+                    startProgressTracker(token)
+                    onPrepared()
+                }
+                setOnCompletionListener {
+                    if (activePlaylistToken == token) {
+                        _isAudioStreaming.value = false
+                        _audioProgress.value = 1f
+                        onComplete()
+                    }
+                }
+                setOnErrorListener { _, _, _ ->
+                    if (activePlaylistToken == token) {
+                        _isAudioStreaming.value = false
+                        onErrorFallback()
+                    }
+                    true
+                }
+                prepareAsync()
+            }
+            mediaPlayer = player
+        } catch (e: Exception) {
+            Log.w(TAG, "Bundled Adhan raw playback failed", e)
+            _isAudioStreaming.value = false
+            onErrorFallback()
+        }
     }
 
     private fun startProgressTracker(token: Long) {
@@ -637,6 +732,10 @@ class SoundEngine(context: Context) {
     ) {
         stopAudioStream()
         val resolved = resolvePlayableSource(url)
+        if (resolved == BUNDLED_ADHAN_URI_SCHEME) {
+            playBundledAdhanRaw(onPrepared, onComplete, onErrorFallback)
+            return
+        }
         val token = System.currentTimeMillis()
         activePlaylistToken = token
         _audioProgress.value = 0f
@@ -819,6 +918,28 @@ class SoundEngine(context: Context) {
     }
 
     companion object {
+        const val BUNDLED_ADHAN_URI_SCHEME = "raw://adhan_default"
+
+        fun isValidMp3File(file: File): Boolean {
+            if (!file.exists() || file.length() < 2048L) return false
+            return try {
+                val head = ByteArray(16)
+                val read = file.inputStream().use { it.read(head) }
+                if (read < 3) return false
+                val textPrefix = String(head, 0, read.coerceAtMost(12), Charsets.US_ASCII).lowercase()
+                if ("<html" in textPrefix || "<!doc" in textPrefix || "<script" in textPrefix) {
+                    return false
+                }
+                val isId3 = head[0] == 'I'.code.toByte() && head[1] == 'D'.code.toByte() && head[2] == '3'.code.toByte()
+                val isMpegSync = (head[0].toInt() and 0xFF) == 0xFF && ((head[1].toInt() and 0xE0) == 0xE0)
+                val isOggOrRiff = (head[0] == 'O'.code.toByte() && head[1] == 'g'.code.toByte()) ||
+                    (head[0] == 'R'.code.toByte() && head[1] == 'I'.code.toByte())
+                isId3 || isMpegSync || isOggOrRiff
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         /**
          * Returns number of words currently visible in word-by-word mode so unspoken future words
          * are NEVER rendered prematurely.
@@ -832,6 +953,49 @@ class SoundEngine(context: Context) {
             if (!wordByWordMode) return totalWords
             val clamped = progress.coerceIn(0f, 1f)
             return ((clamped * totalWords).toInt() + 1).coerceIn(1, totalWords)
+        }
+
+        /**
+         * Progressive speech-synchronized text reveal for "استماع" mode so future words
+         * are NOT shown prematurely while listening, whereas "قراءة" reveals the entire text immediately.
+         */
+        fun computeSyncedRevealText(
+            fullText: String,
+            activeSpokenText: String,
+            spokenRange: IntRange?,
+            isSpeaking: Boolean,
+            isSpeechPaused: Boolean,
+            hasStartedListening: Boolean
+        ): String {
+            val cleanFull = fullText.replace(Regex("[*_#`]"), " ").replace(Regex("\\s+"), " ").trim()
+            if (cleanFull.isEmpty()) return ""
+            if (!hasStartedListening) return ""
+            if (activeSpokenText != cleanFull) {
+                return if (!isSpeaking && !isSpeechPaused) cleanFull else ""
+            }
+            if (!isSpeaking && !isSpeechPaused) {
+                return cleanFull
+            }
+            val range = spokenRange ?: return cleanFull.substringBefore(' ').ifBlank { cleanFull.take(24) }
+            val endIdx = (range.last + 1).coerceIn(1, cleanFull.length)
+            return cleanFull.substring(0, endIdx)
+        }
+
+        /**
+         * Returns the live Adhan phrase synchronized to audio progress [0f..1f], always starting
+         * prominently with «اللَّهُ أَكْبَرُ، اللَّهُ أَكْبَرُ».
+         */
+        fun computeAdhanPhraseForProgress(fraction: Float, isFajr: Boolean = false): String {
+            val p = fraction.coerceIn(0f, 1f)
+            return when {
+                p < 0.22f -> "اللَّهُ أَكْبَرُ، اللَّهُ أَكْبَرُ"
+                p < 0.40f -> "أَشْهَدُ أَنْ لَا إِلَٰهَ إِلَّا اللَّهُ"
+                p < 0.56f -> "أَشْهَدُ أَنَّ مُحَمَّدًا رَسُولُ اللَّهِ"
+                p < 0.72f -> "حَيَّ عَلَى الصَّلَاةِ"
+                p < 0.85f -> if (isFajr) "حَيَّ عَلَى الْفَلَاحِ • الصَّلَاةُ خَيْرٌ مِنَ النَّوْمِ" else "حَيَّ عَلَى الْفَلَاحِ"
+                p < 0.94f -> "اللَّهُ أَكْبَرُ، اللَّهُ أَكْبَرُ"
+                else -> "لَا إِلَٰهَ إِلَّا اللَّهُ"
+            }
         }
     }
 }

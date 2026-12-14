@@ -1,9 +1,207 @@
 package com.example.data
 
+import com.example.model.ObligatoryPrayerGuide
 import com.example.model.PrayerLessonGroup
 import com.example.model.PrayerLessonStep
 
 internal object PrayerCurriculumCatalog {
+
+    fun buildPrayerSteps(prayer: ObligatoryPrayerGuide): List<PrayerLessonStep> {
+        val list = mutableListOf<PrayerLessonStep>()
+        var num = 1
+        fun addStep(
+            group: PrayerLessonGroup,
+            title: String,
+            shortCue: String,
+            whatToDo: String,
+            exactAdhkar: List<String>,
+            checklist: List<String>,
+            fiqhNote: String,
+            source: String,
+            illustrationKey: String
+        ) {
+            val idx = num++
+            val spoken = "$title. ماذا تفعل: $whatToDo. ماذا تقول: ${exactAdhkar.joinToString(" ، ")}"
+            list += PrayerLessonStep(
+                id = idx,
+                group = group,
+                titleAr = "$idx. $title",
+                shortCueAr = shortCue,
+                explanationAr = whatToDo,
+                exactAdhkarAr = exactAdhkar,
+                checklistAr = checklist,
+                fiqhNoteAr = fiqhNote,
+                sourceAr = source,
+                illustrationKey = illustrationKey,
+                spokenScriptAr = spoken
+            )
+        }
+
+        // 1. Wudu
+        addStep(
+            group = PrayerLessonGroup.CONDITIONS_WUDU,
+            title = "الوضوء والطهارة قبل ${prayer.nameAr}",
+            shortCue = "الوضوء الكامل وتطهير البدن والثوب ومكان الصلاة",
+            whatToDo = "توضأ بالترتيب: البسملة، غسل الكفين، المضمضة والاستنشاق، غسل الوجه، غسل اليدين إلى المرفقين، مسح الرأس والأذنين، ثم غسل الرجلين إلى الكعبين، وتأكد من ستر العورة.",
+            exactAdhkar = listOf(
+                "قبل الوضوء: «بِسْمِ اللَّهِ».",
+                "بعد الوضوء: «أَشْهَدُ أَنْ لَا إِلَٰهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ وَأَشْهَدُ أَنَّ مُحَمَّدًا عَبْدُهُ وَرَسُولُهُ، اللَّهُمَّ اجْعَلْنِي مِنَ التَّوَّابِينَ وَاجْعَلْنِي مِنَ الْمُتَطَهِّرِينَ»."
+            ),
+            checklist = listOf("طهارة الثوب والبدن وموضع السجود", "إسباغ الوضوء إلى المرفقين والكعبين", "ستر العورة كاملة"),
+            fiqhNote = "خلاف فقهي معتبر: الترتيب والموالاة في الوضوء واجبان عند الشافعية والحنابلة، وسنة مؤكدة عند الحنفية.",
+            source = "سورة المائدة آية ٦، وصحيح مسلم.",
+            illustrationKey = "wudu"
+        )
+
+        // 2. Qibla & Niyyah
+        addStep(
+            group = PrayerLessonGroup.CONDITIONS_WUDU,
+            title = "استقبال القبلة والنية لـ${prayer.nameAr}",
+            shortCue = "الوقوف متجهاً للكعبة بعد دخول الوقت مع استحضار النية",
+            whatToDo = "بعد دخول وقت ${prayer.nameAr}، استقبل القبلة ببدنك وقدميك دون انحراف، وانوِ في قلبك أداء ${prayer.nameAr} (${prayer.rakaatCount} ركعات) خالصاً لله تعالى.",
+            exactAdhkar = listOf("النية محلها القلب دون تلفظ مسموع، لقوله ﷺ: «إِنَّمَا الأَعْمَالُ بِالنِّيَّاتِ»."),
+            checklist = listOf("التحقق من دخول وقت ${prayer.nameAr}", "استقبال جهة القبلة بالصدر والقدمين", "استحضار القلب وترك ما يشغله"),
+            fiqhNote = "خلاف فقهي معتبر: جمهور الفقهاء لا يرون التلفظ بالنية سنة، وأجازه بعض الشافعية والحنابلة سراً لإعانة القلب على الاستحضار.",
+            source = "متفق عليه في حديث النية، وسورة البقرة آية ١٤٤.",
+            illustrationKey = "qibla"
+        )
+
+        val isAloudFirstTwo = prayer in setOf(ObligatoryPrayerGuide.FAJR, ObligatoryPrayerGuide.MAGHRIB, ObligatoryPrayerGuide.ISHA)
+
+        fun addRakaatSequence(rakaatNumber: Int, withShortSurah: Boolean) {
+            val isAloud = isAloudFirstTwo && rakaatNumber <= 2
+            val voiceInstruction = if (isAloud) "بصوتٍ مسموع متزن (جهرية للإمام والمنفرد)" else "بصوتٍ خافت لنفسك (سرية)"
+
+            if (rakaatNumber == 1) {
+                addStep(
+                    group = PrayerLessonGroup.PILLARS_WORDS,
+                    title = "تكبيرة الإحرام والقيام والفتح",
+                    shortCue = "الركعة ١ — تكبيرة الإحرام ودعاء الاستفتاح والفاتحة والسورة",
+                    whatToDo = "قف معتدلاً ناظراً لموضع السجود، ارفع يديك حذو منكبيك وقل «الله أكبر»، ثم ضع كفك اليمنى على ظهر كفك اليسرى على الصدر أو تحته، واقرأ الاستفتاح سراً، ثم الفاتحة وسورة قصيرة $voiceInstruction.",
+                    exactAdhkar = listOf(
+                        "التكبير: «اللَّهُ أَكْبَرُ».",
+                        "الاستفتاح: «سُبْحَانَكَ اللَّهُمَّ وَبِحَمْدِكَ، وَتَبَارَكَ اسْمُكَ، وَتَعَالَى جَدُّكَ، وَلَا إِلَٰهَ غَيْرُكَ».",
+                        "قراءة سورة الفاتحة كاملة + «آمِينَ» + سورة قصيرة أو آيات."
+                    ),
+                    checklist = listOf("النطق باللسان في تكبيرة الإحرام", "ترتيل الفاتحة بوضوح فهي ركن", "قراءة سورة بعد الفاتحة في الركعة الأولى"),
+                    fiqhNote = "خلاف فقهي معتبر: وضع اليدين على الصدر (الشافعية والحنابلة)، أو تحت السرة (الحنفية)، أو إرسالهما في المذهب المالكي المشهور — كلها صحيحة ومعتبرة.",
+                    source = "صحيح البخاري ومسلم في صفة صلاة النبي ﷺ.",
+                    illustrationKey = "qiyam_takbir"
+                )
+            } else {
+                val surahDesc = if (withShortSurah) "ثم الفاتحة وسورة قصيرة $voiceInstruction" else "ثم الفاتحة فقط دون سورة بعدها (سرية)"
+                val adhkarList = if (withShortSurah) {
+                    listOf("«اللَّهُ أَكْبَرُ» (عند النهوض للركعة الثانية).", "قراءة سورة الفاتحة كاملة + «آمِينَ» + سورة قصيرة.")
+                } else {
+                    listOf("«اللَّهُ أَكْبَرُ» (عند النهوض من التشهد الأول).", "قراءة سورة الفاتحة كاملة سرّاً فقط دون سورة إضافية.")
+                }
+                addStep(
+                    group = PrayerLessonGroup.PILLARS_WORDS,
+                    title = "القيام للركعة $rakaatNumber",
+                    shortCue = "الوقوف وقراءة الفاتحة${if (withShortSurah) " مع سورة" else " فقط"}",
+                    whatToDo = "انهض قائماً مكبّراً، وضع اليمنى على اليسرى كالركعة الأولى، واقرأ $surahDesc.",
+                    exactAdhkar = adhkarList,
+                    checklist = listOf("الاستواء قائماً تماماً قبل الشروع في القراءة", "إتمام الفاتحة بتدبر وطمأنينة"),
+                    fiqhNote = "خلاف فقهي معتبر: البسملة جهرية عند الشافعية في الفاتحة، وسرية عند الحنفية والحنابلة، ولكلٍّ سنده الصحيح.",
+                    source = "حديث عبادة بن الصامت في الصحيحين.",
+                    illustrationKey = "qiyam_takbir"
+                )
+            }
+
+            addStep(
+                group = PrayerLessonGroup.PILLARS_WORDS,
+                title = "الركوع والاعتدال منه (الركعة $rakaatNumber)",
+                shortCue = "انحناء الظهر مستوياً ثم القيام مطمئناً",
+                whatToDo = "كبّر وارفع يديك ثم انحنِ حتى يستوي ظهرك ورأسك، وضع كفيك على ركبتيك واطمئن، ثم ارفع رأسك حتى تنتصب قائماً تماماً.",
+                exactAdhkar = listOf(
+                    "في الركوع: «سُبْحَانَ رَبِّيَ الْعَظِيمِ» (٣ مرات).",
+                    "عند الرفع: «سَمِعَ اللَّهُ لِمَنْ حَمِدَهُ».",
+                    "بعد الاعتدال: «رَبَّنَا وَلَكَ الْحَمْدُ، حَمْدًا كَثِيرًا طَيِّبًا مُبَارَكًا فِيهِ»."
+                ),
+                checklist = listOf("استواء الظهر في الركوع بلا تقوس", "الطمأنينة في الركوع والاعتدال قائماً قبل السجود"),
+                fiqhNote = "خلاف فقهي معتبر: رفع اليدين عند الركوع والرفع منه سنة عند الجمهور (الشافعية والحنابلة والمالكية)، ويتركه الحنفية، والصلاة صحيحة على كل حال.",
+                source = "حديث المسيء صلاته في الصحيحين.",
+                illustrationKey = "ruku"
+            )
+
+            addStep(
+                group = PrayerLessonGroup.PILLARS_WORDS,
+                title = "السجود الأول فالجلوس فالسجود الثاني (الركعة $rakaatNumber)",
+                shortCue = "سجدتان على سبعة أعظم وبينهما جلسة استغفار",
+                whatToDo = "كبّر واسجد على الأعضاء السبعة (الجبهة والأنف معاً، والكفين، والركبتين، وأطراف القدمين) مع رفع المرفقين عن الأرض، ثم اجلس بين السجدتين مطمئناً، ثم اسجد السجدة الثانية مثل الأولى.",
+                exactAdhkar = listOf(
+                    "في كل سجدة: «سُبْحَانَ رَبِّيَ الْأَعْلَى» (٣ مرات) والدعاء بما تحب.",
+                    "بين السجدتين: «رَبِّ اغْفِرْ لِي، رَبِّ اغْفِرْ لِي»."
+                ),
+                checklist = listOf("ملامسة الجبهة والأنف للأرض معاً", "الاطمئنان جالساً بين السجدتين بظهر مستوٍ", "استيفاء السجدة الثانية بنفس الطمأنينة"),
+                fiqhNote = "خلاف فقهي معتبر: النزول على الركبتين أولاً أم الكفين عند السجود مسألة خلاف فقهي معروف، والأيسر على المصلي جائز.",
+                source = "حديث ابن عباس في الصحيحين وسنن أبي داود.",
+                illustrationKey = "sujud"
+            )
+        }
+
+        // Build exact rakaat flow per prayer
+        addRakaatSequence(rakaatNumber = 1, withShortSurah = true)
+        addRakaatSequence(rakaatNumber = 2, withShortSurah = true)
+
+        if (prayer.rakaatCount >= 3) {
+            addStep(
+                group = PrayerLessonGroup.PILLARS_WORDS,
+                title = "التشهد الأول (بعد الركعة الثانية)",
+                shortCue = "الجلوس مفترشاً لقراءة التحيات فقط ثم النهوض للثالثة",
+                whatToDo = "بعد السجدة الثانية من الركعة الثانية، اجلس مفترشاً (على قدمك اليسرى ناصباً اليمنى) وضع يديك على فخذيك مشيراً بالسبابة، واقرأ التحيات والشهادتين فقط، ثم انهض مكبراً للركعة الثالثة.",
+                exactAdhkar = listOf(
+                    "«التَّحِيَّاتُ لِلَّهِ وَالصَّلَوَاتُ وَالطَّيِّبَاتُ، السَّلَامُ عَلَيْكَ أَيُّهَا النَّبِيُّ وَرَحْمَةُ اللَّهِ وَبَرَكَاتُهُ، السَّلَامُ عَلَيْنَا وَعَلَى عِبَادِ اللَّهِ الصَّالِحِينَ، أَشْهَدُ أَنْ لَا إِلَٰهَ إِلَّا اللَّهُ، وَأَشْهَدُ أَنَّ مُحَمَّدًا عَبْدُهُ وَرَسُولُهُ»."
+                ),
+                checklist = listOf("عدم إطالة التشهد الأول هنا", "النهوض مكبراً لإكمال باقي الركعات"),
+                fiqhNote = "خلاف فقهي معتبر: التشهد الأول واجب يُجبر بسجود السهو إن نُسي عند الحنابلة، وسنة مؤكدة عند الجمهور.",
+                source = "حديث عبد الله بن مسعود في الصحيحين.",
+                illustrationKey = "tashahhud"
+            )
+            addRakaatSequence(rakaatNumber = 3, withShortSurah = false)
+        }
+
+        if (prayer.rakaatCount == 4) {
+            addRakaatSequence(rakaatNumber = 4, withShortSurah = false)
+        }
+
+        // Final Tashahhud
+        addStep(
+            group = PrayerLessonGroup.PILLARS_WORDS,
+            title = "التشهد الأخير والصلاة الإبراهيمية",
+            shortCue = "الجلوس الأخير وقراءة التحيات والصلاة على النبي ﷺ",
+            whatToDo = "بعد آخر سجدة من ${prayer.nameAr}، اجلس مطمئناً (ويُسنّ التورك في ذات التشهدين والافتراش في الفجر)، واقرأ التحيات كاملة ثم الصلاة الإبراهيمية، واستعذ بالله من أربع وادعُ بما شئت.",
+            exactAdhkar = listOf(
+                "«التَّحِيَّاتُ لِلَّهِ وَالصَّلَوَاتُ وَالطَّيِّبَاتُ، السَّلَامُ عَلَيْكَ أَيُّهَا النَّبِيُّ وَرَحْمَةُ اللَّهِ وَبَرَكَاتُهُ، السَّلَامُ عَلَيْنَا وَعَلَى عِبَادِ اللَّهِ الصَّالِحِينَ، أَشْهَدُ أَنْ لَا إِلَٰهَ إِلَّا اللَّهُ وَأَشْهَدُ أَنَّ مُحَمَّدًا عَبْدُهُ وَرَسُولُهُ».",
+                "«اللَّهُمَّ صَلِّ عَلَى مُحَمَّدٍ وَعَلَى آلِ مُحَمَّدٍ كَمَا صَلَّيْتَ عَلَى إِبْرَاهِيمَ وَعَلَى آلِ إِبْرَاهِيمَ إِنَّكَ حَمِيدٌ مَجِيدٌ، وَبَارِكْ عَلَى مُحَمَّدٍ وَعَلَى آلِ مُحَمَّدٍ كَمَا بَارَكْتَ عَلَى إِبْرَاهِيمَ وَعَلَى آلِ إِبْرَاهِيمَ إِنَّكَ حَمِيدٌ مَجِيدٌ».",
+                "«اللَّهُمَّ إِنِّي أَعُوذُ بِكَ مِنْ عَذَابِ جَهَنَّمَ، وَمِنْ عَذَابِ الْقَبْرِ، وَمِنْ فِتْنَةِ الْمَحْيَا وَالْمَمَاتِ، وَمِنْ شَرِّ فِتْنَةِ الْمَسِيحِ الدَّجَّالِ»."
+            ),
+            checklist = listOf("استكمال التشهد والصلاة الإبراهيمية قبل السلام", "التضرع والدعاء قبل التسليم"),
+            fiqhNote = "خلاف فقهي معتبر: الصلاة الإبراهيمية في التشهد الأخير ركن عند الشافعية والحنابلة وسنة مؤكدة عند الحنفية والمالكية.",
+            source = "حديث كعب بن عجرة وأبي هريرة في الصحيحين.",
+            illustrationKey = "tashahhud"
+        )
+
+        // Tasleem & Post-prayer adhkar
+        addStep(
+            group = PrayerLessonGroup.PILLARS_WORDS,
+            title = "التسليم وختام ${prayer.nameAr}",
+            shortCue = "الالتفات يميناً ويساراً للسلام ثم أذكار بعد الصلاة",
+            whatToDo = "التفت برأسك عن يمينك قائلاً «السلام عليكم ورحمة الله» حتى يُرى خدك الأيمن، ثم عن يسارك كذلك، وبذلك تتم ${prayer.nameAr}؛ ثم استغفر الله واذكره بأذكار ما بعد الصلاة.",
+            exactAdhkar = listOf(
+                "التسليم: «السَّلَامُ عَلَيْكُمْ وَرَحْمَةُ اللَّهِ» (يميناً ثم يساراً).",
+                "«أَسْتَغْفِرُ اللَّهَ» (٣ مرات)، «اللَّهُمَّ أَنْتَ السَّلَامُ وَمِنْكَ السَّلَامُ تَبَارَكْتَ يَا ذَا الْجَلَالِ وَالْإِكْرَامِ».",
+                "سبحان الله (٣٣)، الحمد لله (٣٣)، الله أكبر (٣٣)، وآية الكرسي."
+            ),
+            checklist = listOf("إتمام الالتفات برأسك يميناً ويساراً دون الإشارة باليد", "أداء أذكار بعد الصلاة قبل الانصراف"),
+            fiqhNote = "خلاف فقهي معتبر: يكتفي المالكية والحنفية في الفرض بتسليمة واحدة أحياناً، والجمهور على استحباب أو ركنية التسليمتين في الفريضة والنافلة.",
+            source = "صحيح مسلم حديث ثوبان وسعد بن أبي وقاص.",
+            illustrationKey = "tasleem"
+        )
+
+        return list
+    }
+
     val steps: List<PrayerLessonStep> = listOf(
         PrayerLessonStep(
             id = 1,

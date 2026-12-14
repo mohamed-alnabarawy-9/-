@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -60,17 +64,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.IslamicStaticCatalog
 import com.example.data.PrayerTimeCalculator
 import com.example.data.SoundEngine
 import com.example.model.AdhanVoiceInfo
+import com.example.model.AiDeliveryMode
 import com.example.model.HighlightColor
 import com.example.model.PrayerCalcMethod
 import com.example.model.PrayerTimeEntry
@@ -79,6 +88,9 @@ import com.example.model.SavedCategory
 import com.example.model.SavedItem
 import com.example.model.UserGender
 import com.example.model.UserProfile
+import com.example.notifications.AdhanAlertActivity
+import com.example.notifications.AdhanPermissionsHelper
+import com.example.notifications.AdhanPlaybackService
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
@@ -96,6 +108,8 @@ import com.example.ui.theme.MutedSandText
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.SoftChampagne
 import com.example.viewmodel.AiTaskState
+import java.util.Calendar
+import java.util.TimeZone
 
 @Composable
 fun PrayersScreen(
@@ -109,22 +123,47 @@ fun PrayersScreen(
     onSelectAdhanVoice: (String) -> Unit,
     onDownloadAdhan: (AdhanVoiceInfo) -> Unit = {},
     onDeleteOfflineAdhan: (String) -> Unit = {},
-    onTriggerPrayerWakeAlert: (PrayerTimeEntry, String) -> Unit,
+    onTriggerPrayerWakeAlert: (PrayerTimeEntry, String, String) -> Unit,
     onRequestSpokenBenefit: (String) -> Unit,
     onStopSpeech: () -> Unit,
     onSaveAdhkar: (String, String) -> Unit,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var adhanReadiness by remember { mutableStateOf(AdhanPermissionsHelper.checkStatus(context)) }
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        adhanReadiness = AdhanPermissionsHelper.checkStatus(context)
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                adhanReadiness = AdhanPermissionsHelper.checkStatus(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val selectedVoice = remember(profile?.preferredAdhanVoiceId) {
         IslamicStaticCatalog.adhanVoices.firstOrNull { it.id == profile?.preferredAdhanVoiceId }
             ?: IslamicStaticCatalog.adhanVoices.first()
     }
     var previewingAdhanId by remember { mutableStateOf<String?>(null) }
     var chosenPrayerForBenefit by remember { mutableStateOf("الفجر") }
+    var benefitMode by remember { mutableStateOf(AiDeliveryMode.READ) }
     var activeGuidanceTab by remember { mutableStateOf(0) } // 0: بعد الصلاة, 1: قبل الصلاة, 2: الأحكام والآداب
+    val tzId = profile?.locationTimeZoneId?.takeIf { it.isNotBlank() } ?: "Africa/Cairo"
     val nextPrayer = remember(prayers) { prayers.firstOrNull { it.isNext } ?: prayers.firstOrNull() }
-    val minsLeft = remember(prayers) { PrayerTimeCalculator.minutesUntilNextPrayer(prayers) }
+    val minsLeft = remember(prayers, tzId) {
+        PrayerTimeCalculator.minutesUntilNextPrayer(
+            prayers = prayers,
+            calendar = Calendar.getInstance(TimeZone.getTimeZone(tzId))
+        )
+    }
     val hoursLeft = minsLeft / 60
     val remMins = minsLeft % 60
     val countdownLabel = if (hoursLeft > 0) "$hoursLeft ساعة و $remMins دقيقة" else "$remMins دقيقة"
@@ -132,7 +171,6 @@ fun PrayersScreen(
     val lat = profile?.latitude ?: 30.0444
     val lon = profile?.longitude ?: 31.2357
     val calcMethod = remember(profile?.prayerCalcMethod) { PrayerCalcMethod.fromRaw(profile?.prayerCalcMethod) }
-    val tzId = profile?.locationTimeZoneId?.takeIf { it.isNotBlank() } ?: "Africa/Cairo"
     val dstOffsetLabel = remember(lat, lon, tzId) { PrayerTimeCalculator.effectiveUtcOffsetLabel(lat, lon, tzId) }
     val gender = remember(profile?.gender) { UserGender.fromRaw(profile?.gender) }
 
@@ -178,7 +216,125 @@ fun PrayersScreen(
                             nextPrayer = nextPrayer,
                             countdownLabel = countdownLabel,
                             city = city,
-                            onTriggerWakeAlert = { onTriggerPrayerWakeAlert(nextPrayer, selectedVoice.streamUrl) }
+                            onTriggerWakeAlert = {
+                                onTriggerPrayerWakeAlert(nextPrayer, selectedVoice.streamUrl, selectedVoice.id)
+                            }
+                        )
+                    }
+                }
+
+                // 1b. Lockscreen & Background Adhan Readiness Card
+                item {
+                    val alertSample = nextPrayer ?: PrayerTimeEntry("fajr", "الفجر", "٠٤:٤٥ ص", 4, 45, true, "ركعتان سنة + ركعتان فرض")
+                    RoyalCard(
+                        borderColor = if (adhanReadiness.isFullyReady) EmeraldBright else BrightGold,
+                        modifier = Modifier.testTag("prayers_adhan_readiness_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "جاهزية الأذان على شاشة القفل",
+                                color = BrightGold,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (adhanReadiness.isFullyReady) EmeraldBright.copy(alpha = 0.2f) else RoyalGold.copy(alpha = 0.2f),
+                                border = BorderStroke(1.dp, if (adhanReadiness.isFullyReady) EmeraldBright else BrightGold)
+                            ) {
+                                Text(
+                                    text = if (adhanReadiness.isFullyReady) "مكتمل وجاهز ✓" else "يحتاج تفعيل",
+                                    color = if (adhanReadiness.isFullyReady) EmeraldBright else BrightGold,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val permRows = listOf(
+                            Triple("الإشعارات (أندرويد ١٣+)", adhanReadiness.notificationsGranted) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    AdhanPermissionsHelper.safeLaunchIntent(context, AdhanPermissionsHelper.buildAppNotificationSettingsIntent(context))
+                                }
+                                Unit
+                            },
+                            Triple("المنبّهات الدقيقة", adhanReadiness.exactAlarmsAllowed) {
+                                AdhanPermissionsHelper.safeLaunchIntent(context, AdhanPermissionsHelper.buildExactAlarmSettingsIntent(context))
+                                Unit
+                            },
+                            Triple("العرض فوق شاشة القفل (١٤+)", adhanReadiness.fullScreenLockscreenAllowed) {
+                                AdhanPermissionsHelper.safeLaunchIntent(context, AdhanPermissionsHelper.buildFullScreenIntentSettingsIntent(context))
+                                Unit
+                            },
+                            Triple("استثناء توفير البطارية", adhanReadiness.batteryUnrestricted) {
+                                AdhanPermissionsHelper.safeLaunchIntent(context, AdhanPermissionsHelper.buildBatteryOptimizationSettingsIntent())
+                                Unit
+                            }
+                        )
+                        permRows.forEach { (label, granted, fixAction) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (granted) "✓ $label" else "• $label",
+                                    color = if (granted) EmeraldBright else SoftChampagne,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (!granted) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = RoyalGold,
+                                        modifier = Modifier.clickable(onClick = fixAction)
+                                    ) {
+                                        Text(
+                                            text = "تفعيل",
+                                            color = EmeraldDeep,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Royal3DButton(
+                            text = "تجربة شاشة الأذان على شاشة القفل",
+                            icon = Icons.Filled.NotificationsActive,
+                            goldPrimary = false,
+                            testTag = "test_lockscreen_adhan_button",
+                            onClick = {
+                                AdhanPlaybackService.startAdhanForeground(
+                                    context = context,
+                                    prayerId = alertSample.id,
+                                    prayerName = alertSample.nameAr,
+                                    prayerTime = alertSample.timeFormatted,
+                                    cityName = city,
+                                    voiceId = selectedVoice.id
+                                )
+                                context.startActivity(
+                                    AdhanAlertActivity.createLaunchIntent(
+                                        context = context,
+                                        prayerId = alertSample.id,
+                                        prayerName = alertSample.nameAr,
+                                        prayerTime = alertSample.timeFormatted,
+                                        cityName = city
+                                    )
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -342,8 +498,9 @@ fun PrayersScreen(
                                                     previewingAdhanId = null
                                                 } else {
                                                     previewingAdhanId = v.id
-                                                    soundEngine.playAudioUrl(
-                                                        url = v.streamUrl,
+                                                    soundEngine.playAdhanVoice(
+                                                        voiceId = v.id,
+                                                        streamUrl = v.streamUrl,
                                                         onComplete = { if (previewingAdhanId == v.id) previewingAdhanId = null },
                                                         onErrorFallback = {
                                                             if (previewingAdhanId == v.id) previewingAdhanId = null
@@ -420,9 +577,14 @@ fun PrayersScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(10.dp))
+                        AiDeliveryModeSelector(
+                            selectedMode = benefitMode,
+                            onSelectMode = { benefitMode = it }
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             Royal3DButton(
-                                text = "استمع لفائدة الصلاة بالتحدث",
+                                text = "عرض فائدة الصلاة",
                                 icon = Icons.AutoMirrored.Filled.VolumeUp,
                                 goldPrimary = true,
                                 testTag = "speak_prayer_benefit_button",
@@ -451,9 +613,10 @@ fun PrayersScreen(
                             }
                             is AiTaskState.Success -> {
                                 Spacer(modifier = Modifier.height(10.dp))
-                                SynchronizedSpeechCard(
-                                    title = "الشرح الصوتي لفائدة صلاة $chosenPrayerForBenefit",
-                                    textToSpeak = prayerBenefitState.data,
+                                AiAdaptiveResponseView(
+                                    responseKey = "prayer_benefit_${chosenPrayerForBenefit}_${prayerBenefitState.data.hashCode()}",
+                                    fullText = prayerBenefitState.data,
+                                    mode = benefitMode,
                                     soundEngine = soundEngine,
                                     gender = gender
                                 )

@@ -301,6 +301,9 @@ class MainUserViewModel(
 
     fun loadSurah(surahNumber: Int) {
         val safeNum = surahNumber.coerceIn(1, 114)
+        if (safeNum != _selectedSurahNumber.value) {
+            stopRecitation()
+        }
         _selectedSurahNumber.value = safeNum
         viewModelScope.launch {
             _isSurahLoading.value = true
@@ -535,12 +538,13 @@ class MainUserViewModel(
         )
     }
 
-    fun triggerPrayerAlertPreview(prayer: PrayerTimeEntry, voiceUrl: String) {
+    fun triggerPrayerAlertPreview(prayer: PrayerTimeEntry, voiceUrl: String, voiceId: String = "makkah") {
         _showPrayerWakeAlert.value = prayer
-        soundEngine.playAudioUrl(
-            url = voiceUrl,
+        soundEngine.playAdhanVoice(
+            voiceId = voiceId,
+            streamUrl = voiceUrl,
             onErrorFallback = {
-                soundEngine.speakArabic("حي على الصلاة، حي على الفلاح، حان موعد ${prayer.nameAr} بارك الله فيك")
+                soundEngine.speakArabic("الله أكبر، الله أكبر، حي على الصلاة، حي على الفلاح، حان موعد ${prayer.nameAr}")
             }
         )
     }

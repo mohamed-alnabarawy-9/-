@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.auth.GooglePlayHelper
 import com.example.auth.GoogleUserSession
 import com.example.data.IslamicStaticCatalog
 import com.example.data.PrayerTimeCalculator
@@ -262,6 +263,23 @@ fun FirstTimeOnboardingScreen(
                         enabled = !isAuthBusy,
                         testTag = "onboarding_google_signin_button",
                         onClick = onSignInGoogle,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                val playStatus = remember(context) { GooglePlayHelper.playServicesStatusSummaryAr(context) }
+                if (!playStatus.first) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = playStatus.second,
+                        color = SoftChampagne,
+                        fontSize = 11.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Royal3DButton(
+                        text = "تحديث خدمات Google Play",
+                        goldPrimary = false,
+                        testTag = "onboarding_update_play_services_button",
+                        onClick = { GooglePlayHelper.resolvePlayServicesIfNeeded(context) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

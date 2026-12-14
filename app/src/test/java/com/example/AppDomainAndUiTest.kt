@@ -19,6 +19,17 @@ import com.example.model.QuranAyah
 import com.example.model.QuranBookmark
 import com.example.model.HighlightColor
 import com.example.model.SavedCategory
+import android.app.AlarmManager
+import android.content.ComponentName
+import android.content.Intent
+import com.example.auth.GooglePlayHelper
+import com.example.model.ObligatoryPrayerGuide
+import com.example.notifications.AdhanAlertActivity
+import com.example.notifications.AdhanPlaybackService
+import com.example.notifications.BootCompletedReceiver
+import com.example.notifications.PrayerAlarmReceiver
+import com.example.notifications.PrayerReminderScheduler
+import com.example.viewmodel.MainUserViewModel
 import com.example.model.UserGender
 import com.example.model.UserProfile
 import kotlinx.coroutines.flow.first
@@ -287,16 +298,30 @@ class AppDomainAndUiTest {
         try {
             val makkah = IslamicStaticCatalog.adhanVoices.first { it.id == "makkah" }
             val adhanDir = File(context.filesDir, "adhan").apply { mkdirs() }
+
+            // Ensure HTML/error challenge payloads are rejected as invalid MP3 files
+            val htmlDummy = File(adhanDir, "nafees_adhan.mp3")
+            htmlDummy.writeBytes(("<html>challenge</html>" + " ".repeat(2500)).toByteArray())
+            assertFalse(SoundEngine.isValidMp3File(htmlDummy))
+            htmlDummy.delete()
+
             val offlineFile = File(adhanDir, "makkah.mp3")
-            offlineFile.writeBytes(ByteArray(4096) { 0x1A })
+            val validMp3Bytes = ByteArray(4096) { 0x55 }.apply {
+                this[0] = 'I'.code.toByte()
+                this[1] = 'D'.code.toByte()
+                this[2] = '3'.code.toByte()
+            }
+            offlineFile.writeBytes(validMp3Bytes)
+            assertTrue(SoundEngine.isValidMp3File(offlineFile))
 
             soundEngine.refreshDownloadedAdhanIds()
             assertTrue(soundEngine.isAdhanDownloadedOffline("makkah"))
             assertEquals(offlineFile.absolutePath, soundEngine.resolvePlayableSource(makkah.streamUrl))
 
+            // Deleting custom downloaded makkah file safely falls back to bundled raw://adhan_default
             soundEngine.deleteOfflineAdhan("makkah")
-            assertFalse(soundEngine.isAdhanDownloadedOffline("makkah"))
-            assertEquals(makkah.streamUrl, soundEngine.resolvePlayableSource(makkah.streamUrl))
+            assertTrue(soundEngine.isAdhanDownloadedOffline("makkah"))
+            assertEquals(SoundEngine.BUNDLED_ADHAN_URI_SCHEME, soundEngine.resolvePlayableSource(makkah.streamUrl))
         } finally {
             soundEngine.release()
         }
@@ -372,5 +397,197 @@ class AppDomainAndUiTest {
         val resId = context.resources.getIdentifier("recaptcha_site_key", "string", context.packageName)
         assertTrue("recaptcha_site_key resource missing", resId != 0)
         assertTrue(context.getString(resId).isNotBlank())
+    }
+
+    @Test
+    fun `prayer countdown uses city timezone calendar and alarm scheduler reschedules cleanly`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tokyoTz = TimeZone.getTimeZone("Asia/Tokyo")
+        val tokyoCal = Calendar.getInstance(tokyoTz).apply {
+            set(2026, Calendar.MARCH, 10, 10, 0, 0)
+        }
+        val tokyoPrayers = PrayerTimeCalculator.calculateDailyPrayers(
+            latitude = 35.6762,
+            longitude = 139.6503,
+            calendar = tokyoCal,
+            method = PrayerCalcMethod.MUSLIM_WORLD_LEAGUE,
+            manualOffsets = emptyList(),
+            timeZoneId = "Asia/Tokyo"
+        )
+        val next = tokyoPrayers.first { it.isNext }
+        val minsLeft = PrayerTimeCalculator.minutesUntilNextPrayer(tokyoPrayers, tokyoCal)
+        val expectedDiff = (next.hour * 60 + next.minute) - (10 * 60)
+        assertEquals(expectedDiff, minsLeft)
+
+        // Verify alarm scheduling and auto-reschedule extras
+        val profile = UserProfile(
+            latitude = 30.0444,
+            longitude = 31.2357,
+            locationTimeZoneId = "Africa/Cairo",
+            prayerCalcMethod = PrayerCalcMethod.EGYPTIAN_SURVEY.name,
+            prayerOffsetsCsv = "0,0,0,0,0,0",
+            notifyPrayer = true
+        )
+        PrayerReminderScheduler.syncScheduleForProfile(context, profile)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val shadowAlarm = org.robolectric.Shadows.shadowOf(alarmManager)
+        assertEquals(5, shadowAlarm.scheduledAlarms.size)
+
+        val firstIntent = org.robolectric.Shadows.shadowOf(shadowAlarm.scheduledAlarms.first().operation).savedIntent
+        assertTrue(firstIntent.hasExtra(PrayerAlarmReceiver.EXTRA_LAT))
+        assertEquals("Africa/Cairo", firstIntent.getStringExtra(PrayerAlarmReceiver.EXTRA_TZ_ID))
+
+        // Trigger rescheduleFromAlarmExtras and ensure 5 alarms remain active
+        PrayerReminderScheduler.rescheduleFromAlarmExtras(context, firstIntent)
+        assertEquals(5, shadowAlarm.scheduledAlarms.size)
+
+        // Turning off notifyPrayer clears scheduled alarms
+        PrayerReminderScheduler.syncScheduleForProfile(context, profile.copy(notifyPrayer = false))
+        assertEquals(0, shadowAlarm.scheduledAlarms.size)
+    }
+
+    @Test
+    fun `switching surahs in MainUserViewModel stops prior recitation state cleanly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = AppRoomDatabase.getInstance(context)
+        val repo = UserRepository(
+            profileDao = db.userProfileDao(),
+            savedItemDao = db.savedItemDao(),
+            bookmarkDao = db.quranBookmarkDao(),
+            scheduleDao = db.dailyScheduleDao()
+        )
+        val soundEngine = SoundEngine(context)
+        val vm = MainUserViewModel(userRepository = repo, soundEngine = soundEngine)
+        try {
+            vm.loadSurah(1)
+            assertEquals(1, vm.selectedSurahNumber.value)
+            val sampleAyah = QuranAyah(1, "الفاتحة", 1, "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ", 1)
+            vm.playAyahRecitation(sampleAyah, IslamicStaticCatalog.reciters.first(), autoContinue = false)
+            vm.loadSurah(112)
+            assertEquals(112, vm.selectedSurahNumber.value)
+            assertEquals(null, vm.playingAyahKey.value)
+        } finally {
+            soundEngine.release()
+        }
+    }
+
+    @Test
+    fun `adhan catalog uses reliable cdn aladhan urls without islamcan and bundled raw adhan is valid mp3`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertTrue(IslamicStaticCatalog.adhanVoices.isNotEmpty())
+        IslamicStaticCatalog.adhanVoices.forEach { voice ->
+            assertTrue("Adhan stream must be HTTPS: ${voice.streamUrl}", voice.streamUrl.startsWith("https://"))
+            assertFalse("Unreliable islamcan URL must not exist", voice.streamUrl.contains("islamcan.com"))
+        }
+
+        val rawBytes = context.resources.openRawResource(R.raw.adhan_default).use { it.readBytes() }
+        assertTrue("Bundled Adhan MP3 should be > 100KB, was ${rawBytes.size}", rawBytes.size > 100_000)
+        val hasId3 = rawBytes[0] == 'I'.code.toByte() && rawBytes[1] == 'D'.code.toByte() && rawBytes[2] == '3'.code.toByte()
+        val hasMpegSync = (rawBytes[0].toInt() and 0xFF) == 0xFF && ((rawBytes[1].toInt() and 0xE0) == 0xE0)
+        assertTrue("Bundled Adhan resource must start with valid MP3 header", hasId3 || hasMpegSync)
+    }
+
+    @Test
+    fun `obligatory prayer guides and 17 general curriculum steps have complete non empty details`() {
+        assertEquals(17, IslamicStaticCatalog.prayerCurriculumSteps.size)
+
+        ObligatoryPrayerGuide.entries.forEach { prayer ->
+            val steps = IslamicStaticCatalog.getPrayerStepsFor(prayer)
+            assertTrue("Prayer ${prayer.nameAr} must have steps", steps.size >= 8)
+            steps.forEachIndexed { idx, step ->
+                assertEquals(idx + 1, step.id)
+                assertTrue(step.titleAr.startsWith("${idx + 1}. "))
+                assertTrue(step.explanationAr.isNotBlank())
+                assertTrue(step.exactAdhkarAr.isNotEmpty())
+                assertTrue(step.fiqhNoteAr.isNotBlank())
+                assertTrue(step.sourceAr.isNotBlank())
+            }
+        }
+    }
+
+    @Test
+    fun `listen mode gradual reveal never exposes unspoken words prematurely and adhan phrase sync tracks takbir and fajr`() {
+        val full = "الله أكبر، الحمد لله رب العالمين الرحمن الرحيم"
+        assertEquals(
+            "",
+            SoundEngine.computeSyncedRevealText(
+                fullText = full,
+                activeSpokenText = full,
+                spokenRange = null,
+                isSpeaking = false,
+                isSpeechPaused = false,
+                hasStartedListening = false
+            )
+        )
+        assertEquals(
+            "الله أكبر،",
+            SoundEngine.computeSyncedRevealText(
+                fullText = full,
+                activeSpokenText = full,
+                spokenRange = 0..9,
+                isSpeaking = true,
+                isSpeechPaused = false,
+                hasStartedListening = true
+            )
+        )
+        assertEquals(
+            full,
+            SoundEngine.computeSyncedRevealText(
+                fullText = full,
+                activeSpokenText = full,
+                spokenRange = null,
+                isSpeaking = false,
+                isSpeechPaused = false,
+                hasStartedListening = true
+            )
+        )
+
+        val startPhrase = SoundEngine.computeAdhanPhraseForProgress(0.05f, isFajr = false)
+        assertTrue(startPhrase.contains("اللَّهُ أَكْبَرُ"))
+        val fajrSpecial = SoundEngine.computeAdhanPhraseForProgress(0.78f, isFajr = true)
+        assertTrue(fajrSpecial.contains("الصَّلَاةُ خَيْرٌ مِنَ النَّوْمِ"))
+    }
+
+    @Test
+    fun `adhan foreground service intent lockscreen activity intent and manifest components are properly wired`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val svcIntent = AdhanPlaybackService.buildStartIntent(
+            context = context,
+            prayerId = "fajr",
+            prayerName = "الفجر",
+            prayerTime = "04:45 ص",
+            cityName = "القاهرة",
+            voiceId = "makkah"
+        )
+        assertEquals(AdhanPlaybackService.ACTION_START_ADHAN, svcIntent.action)
+        assertEquals("fajr", svcIntent.getStringExtra(AdhanPlaybackService.EXTRA_PRAYER_ID))
+        assertEquals("الفجر", svcIntent.getStringExtra(AdhanPlaybackService.EXTRA_PRAYER_NAME))
+        assertEquals("04:45 ص", svcIntent.getStringExtra(AdhanPlaybackService.EXTRA_PRAYER_TIME))
+        assertEquals("القاهرة", svcIntent.getStringExtra(AdhanPlaybackService.EXTRA_CITY_NAME))
+        assertEquals("makkah", svcIntent.getStringExtra(AdhanPlaybackService.EXTRA_VOICE_ID))
+
+        val alertIntent = AdhanAlertActivity.createLaunchIntent(
+            context = context,
+            prayerId = "fajr",
+            prayerName = "الفجر",
+            prayerTime = "04:45 ص",
+            cityName = "القاهرة"
+        )
+        assertTrue((alertIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+        assertEquals("الفجر", alertIntent.getStringExtra(AdhanPlaybackService.EXTRA_PRAYER_NAME))
+
+        val pm = context.packageManager
+        assertTrue(pm.getActivityInfo(ComponentName(context, AdhanAlertActivity::class.java), 0).name.endsWith("AdhanAlertActivity"))
+        assertTrue(pm.getServiceInfo(ComponentName(context, AdhanPlaybackService::class.java), 0).name.endsWith("AdhanPlaybackService"))
+        assertTrue(pm.getReceiverInfo(ComponentName(context, BootCompletedReceiver::class.java), 0).name.endsWith("BootCompletedReceiver"))
+        assertTrue(pm.getReceiverInfo(ComponentName(context, PrayerAlarmReceiver::class.java), 0).name.endsWith("PrayerAlarmReceiver"))
+    }
+
+    @Test
+    fun `google play helper generates valid market and web play store uris for package`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (marketUri, webUri) = GooglePlayHelper.buildAppPlayStoreUris(context.packageName)
+        assertEquals("market://details?id=${context.packageName}", marketUri.toString())
+        assertEquals("https://play.google.com/store/apps/details?id=${context.packageName}", webUri.toString())
     }
 }

@@ -1209,3 +1209,145 @@ fun rememberVoiceInputLauncher(
         }
     }
 }
+
+/**
+ * Single pre-response choice between «قراءة» (full text, zero audio) and «استماع» (spoken with live gradual reveal).
+ */
+@Composable
+fun AiDeliveryModeSelector(
+    selectedMode: com.example.model.AiDeliveryMode,
+    onSelectMode: (com.example.model.AiDeliveryMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(EmeraldDeep.copy(alpha = 0.88f))
+            .border(1.dp, RoyalGold.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        com.example.model.AiDeliveryMode.entries.forEach { mode ->
+            val selected = mode == selectedMode
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (selected) RoyalGold else Color.Transparent,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .clickable { onSelectMode(mode) }
+                    .testTag("ai_mode_${mode.name.lowercase()}")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (mode == com.example.model.AiDeliveryMode.LISTEN) "استماع 🔊" else "قراءة 📖",
+                        color = if (selected) EmeraldDarkText else SoftChampagne,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Renders AI output according to the active AiDeliveryMode:
+ * - READ («قراءة»): shows the complete answer immediately and keeps audio completely silent.
+ * - LISTEN («استماع»): starts TTS once per responseKey and reveals words progressively synced to speech.
+ */
+@Composable
+fun AiAdaptiveResponseView(
+    responseKey: String,
+    fullText: String,
+    mode: com.example.model.AiDeliveryMode,
+    soundEngine: com.example.data.SoundEngine,
+    gender: com.example.model.UserGender = com.example.model.UserGender.MALE,
+    textColor: Color = IvoryText,
+    modifier: Modifier = Modifier
+) {
+    val isSpeaking by soundEngine.isSpeaking.collectAsStateWithLifecycle()
+    val isSpeechPaused by soundEngine.isSpeechPaused.collectAsStateWithLifecycle()
+    val spokenText by soundEngine.spokenText.collectAsStateWithLifecycle()
+    val spokenRange by soundEngine.spokenRange.collectAsStateWithLifecycle()
+
+    var startedKey by remember { mutableStateOf("") }
+
+    val cleanTarget = remember(fullText) {
+        fullText.replace(Regex("[*_#`]"), " ").replace(Regex("\\s+"), " ").trim()
+    }
+
+    androidx.compose.runtime.LaunchedEffect(mode, responseKey, cleanTarget) {
+        if (mode == com.example.model.AiDeliveryMode.READ) {
+            if (isSpeaking || isSpeechPaused) {
+                soundEngine.stopSpeaking()
+            }
+            startedKey = ""
+        } else if (cleanTarget.isNotBlank() && startedKey != "$responseKey:$cleanTarget") {
+            startedKey = "$responseKey:$cleanTarget"
+            soundEngine.speakArabic(cleanTarget, gender)
+        }
+    }
+
+    val isThisTextActive = (isSpeaking || isSpeechPaused) && spokenText == cleanTarget
+
+    val visibleText = if (mode == com.example.model.AiDeliveryMode.READ) {
+        fullText
+    } else {
+        com.example.data.SoundEngine.computeSyncedRevealText(
+            fullText = cleanTarget,
+            activeSpokenText = spokenText,
+            spokenRange = spokenRange,
+            isSpeaking = isSpeaking,
+            isSpeechPaused = isSpeechPaused,
+            hasStartedListening = startedKey == "$responseKey:$cleanTarget"
+        ).ifBlank {
+            if (!isSpeaking && !isSpeechPaused && startedKey == "$responseKey:$cleanTarget") cleanTarget else "جارٍ القراءة الصوتية المتزامنة..."
+        }
+    }
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = visibleText,
+            color = textColor,
+            fontSize = 15.sp,
+            lineHeight = 25.sp
+        )
+        if (mode == com.example.model.AiDeliveryMode.LISTEN && cleanTarget.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Royal3DButton(
+                    text = when {
+                        isThisTextActive && isSpeaking -> "إيقاف مؤقت"
+                        isThisTextActive && isSpeechPaused -> "استئناف"
+                        else -> "إعادة الاستماع"
+                    },
+                    goldPrimary = true,
+                    onClick = {
+                        when {
+                            isThisTextActive && isSpeaking -> soundEngine.pauseSpeaking()
+                            isThisTextActive && isSpeechPaused -> soundEngine.resumeSpeaking()
+                            else -> {
+                                startedKey = "$responseKey:$cleanTarget"
+                                soundEngine.speakArabic(cleanTarget, gender)
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                if (isThisTextActive) {
+                    Royal3DButton(
+                        text = "إيقاف",
+                        goldPrimary = false,
+                        onClick = { soundEngine.stopSpeaking() },
+                        modifier = Modifier.weight(0.6f)
+                    )
+                }
+            }
+        }
+    }
+}
+

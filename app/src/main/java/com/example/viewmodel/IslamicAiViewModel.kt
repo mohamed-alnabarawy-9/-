@@ -62,13 +62,14 @@ class IslamicAiViewModel(
         }
     }
 
-    // 1. Sheikh Assistant ("اسأل الشيخ")
+    // 1. Sheikh Assistant ("اسأل الشيخ") — replaces previous visible answer instead of stacking
+    private val sheikhConversationHistory = mutableListOf<Pair<Boolean, String>>()
     private val _sheikhMessages = MutableStateFlow<List<SheikhChatMessage>>(
         listOf(
             SheikhChatMessage(
                 id = "welcome",
                 isUser = false,
-                text = "السلام عليكم ورحمة الله وبركاته. أهلاً بك في قسم اسأل الشيخ؛ اكتب أو تحدّث بسؤالك بالفصحى أو بالعامية في أي مسألة في القرآن الكريم، السنة الصحيحة، الفقه، أو الآداب الإسلامية."
+                text = "السلام عليكم ورحمة الله وبركاته. أهلاً بك في قسم اسأل الشيخ؛ اختر «استماع» أو «قراءة» ثم اكتب سؤالك في القرآن الكريم أو السنة الصحيحة أو الفقه."
             )
         )
     )
@@ -84,31 +85,38 @@ class IslamicAiViewModel(
         val clean = question.trim()
         if (clean.isEmpty() || _isSheikhStreaming.value) return
         _sheikhError.value = null
+        soundEngine.stopSpeaking()
 
         val userMsg = SheikhChatMessage("u_${System.currentTimeMillis()}", isUser = true, text = clean)
         val botId = "b_${System.currentTimeMillis()}"
-        val historyPairs = _sheikhMessages.value.drop(1).map { it.isUser to it.text }
-        _sheikhMessages.value = _sheikhMessages.value + userMsg + SheikhChatMessage(botId, isUser = false, text = "...")
+        val historySnapshot = sheikhConversationHistory.takeLast(6).toList()
+        _sheikhMessages.value = listOf(userMsg, SheikhChatMessage(botId, isUser = false, text = "..."))
         _isSheikhStreaming.value = true
 
         viewModelScope.launch {
             try {
-                aiRepository.askSheikhStream(clean, historyPairs, userName, gender).collect { partial ->
+                var finalAnswer = ""
+                aiRepository.askSheikhStream(clean, historySnapshot, userName, gender).collect { partial ->
+                    finalAnswer = partial
                     val isOut = partial.trim() == OUT_OF_SCOPE_MSG || partial.contains("غير مرتبط بالدين الإسلامي")
                     _sheikhMessages.value = _sheikhMessages.value.map { msg ->
                         if (msg.id == botId) msg.copy(text = partial, isOutOfScopeWarning = isOut) else msg
                     }
                 }
+                if (finalAnswer.isNotBlank()) {
+                    sheikhConversationHistory.add(true to clean)
+                    sheikhConversationHistory.add(false to finalAnswer)
+                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Sheikh timed out", e)
                 _sheikhError.value = "انتهت مهلة الاتصال بالشيخ، يُرجى المحاولة مجدداً."
-                _sheikhMessages.value = _sheikhMessages.value.filterNot { it.id == botId }
+                _sheikhMessages.value = listOf(userMsg)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Sheikh error", e)
                 _sheikhError.value = friendlyAiError(e, "حدث خطأ أثناء الاتصال بخدمة الشيخ، يُرجى المحاولة مجدداً.")
-                _sheikhMessages.value = _sheikhMessages.value.filterNot { it.id == botId }
+                _sheikhMessages.value = listOf(userMsg)
             } finally {
                 _isSheikhStreaming.value = false
             }
@@ -385,7 +393,6 @@ class IslamicAiViewModel(
             try {
                 val speechText = aiRepository.generatePrayerBenefitNarration(userName, gender, prayerName)
                 _prayerBenefitState.value = AiTaskState.Success(speechText)
-                soundEngine.speakArabic(speechText, gender)
             } catch (e: TimeoutCancellationException) {
                 _prayerBenefitState.value = AiTaskState.Error("انتهت المهلة، حاول مجدداً.")
             } catch (e: CancellationException) {

@@ -89,6 +89,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.IslamicStaticCatalog
+import com.example.data.SoundEngine
+import com.example.model.AiDeliveryMode
 import com.example.model.QuranAyah
 import com.example.model.RecitationTestResult
 import com.example.model.SurahMeta
@@ -132,6 +134,7 @@ fun RecitationTestScreen(
     recitationState: AiTaskState<RecitationTestResult>,
     userName: String,
     gender: UserGender,
+    soundEngine: SoundEngine? = null,
     onSelectSurah: (Int) -> Unit,
     onStartRecording: () -> Boolean,
     onStopRecording: () -> ByteArray?,
@@ -146,7 +149,8 @@ fun RecitationTestScreen(
     ) -> Unit,
     onSpeakText: (String) -> Unit,
     onSaveResult: (title: String, content: String, reference: String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val currentSurah = remember(selectedSurahNumber) {
@@ -154,6 +158,7 @@ fun RecitationTestScreen(
             ?: IslamicStaticCatalog.surahs.first()
     }
 
+    var aiMode by remember { mutableStateOf(AiDeliveryMode.READ) }
     var startAyah by remember(selectedSurahNumber) { mutableIntStateOf(1) }
     var endAyah by remember(selectedSurahNumber, ayahs.size) {
         mutableIntStateOf(ayahs.size.coerceAtMost(10).coerceAtLeast(1))
@@ -184,6 +189,7 @@ fun RecitationTestScreen(
     DisposableEffect(Unit) {
         onDispose {
             if (latestIsRecording) latestOnStopRecording()
+            soundEngine?.stopSpeaking()
         }
     }
 
@@ -244,7 +250,10 @@ fun RecitationTestScreen(
                 title = "التسميع",
                 subtitle = "سمّع للشيخ غيباً مع التحقق الدقيق كلمة بكلمة",
                 accentColor = BrightGold,
-                onBack = onBack,
+                onBack = {
+                    soundEngine?.stopSpeaking()
+                    onBack()
+                },
                 trailingContent = {
                     Icon(Icons.Filled.Mic, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
                 }
@@ -252,8 +261,8 @@ fun RecitationTestScreen(
 
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
+                    .weight(1f)
+                    .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -512,7 +521,15 @@ fun RecitationTestScreen(
                     }
                 }
 
-                // 3. Wide Gold Primary Record/Check Button
+                // 3. AI Response Delivery Toggle + Primary Record Button
+                if (soundEngine != null) {
+                    item {
+                        AiDeliveryModeSelector(
+                            selectedMode = aiMode,
+                            onSelectMode = { aiMode = it }
+                        )
+                    }
+                }
                 item {
                     Royal3DButton(
                         text = if (isRecording) "إيقاف التسميع ومراجعته الآن" else "ابدأ التسميع للشيخ بالميكروفون",
@@ -644,6 +661,8 @@ fun RecitationTestScreen(
                                 result = res,
                                 userName = userName,
                                 gender = gender,
+                                aiMode = aiMode,
+                                soundEngine = soundEngine,
                                 onSpeak = {
                                     onSpeakText("نتيجة التسميع في سورة ${res.surahName}: التقدير ${res.gradeLabel} بنسبة ${res.overallScore} في المئة. ${res.sheikhFeedback}")
                                 },
@@ -671,6 +690,14 @@ fun RecitationTestScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                 }
             }
+
+            EmeraldSectionBottomBar(
+                onHome = {
+                    soundEngine?.stopSpeaking()
+                    onBack()
+                },
+                onSettings = onOpenSettings
+            )
         }
 
         if (showSurahPicker) {
@@ -736,6 +763,8 @@ fun VoiceQualityScreen(
     recordingSeconds: Int,
     hasRecordedAudio: Boolean,
     voiceQualityState: AiTaskState<VoiceQualityResult>,
+    soundEngine: SoundEngine? = null,
+    gender: UserGender = UserGender.MALE,
     onSelectSurah: (Int) -> Unit,
     onPlayReferenceAyah: (QuranAyah) -> Unit,
     onStartRecording: () -> Boolean,
@@ -751,7 +780,8 @@ fun VoiceQualityScreen(
     ) -> Unit,
     onSpeakText: (String) -> Unit,
     onSaveResult: (title: String, content: String, reference: String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val currentSurah = remember(selectedSurahNumber) {
@@ -759,6 +789,7 @@ fun VoiceQualityScreen(
             ?: IslamicStaticCatalog.surahs.first()
     }
 
+    var aiMode by remember { mutableStateOf(AiDeliveryMode.READ) }
     var selectedAyahNumber by remember(selectedSurahNumber) { mutableIntStateOf(1) }
     var selectedMode by remember { mutableStateOf(VoiceJudgingMode.TAJWEED_AND_TARTEEL) }
     var capturedAudioBytes by remember(selectedSurahNumber, selectedAyahNumber) { mutableStateOf<ByteArray?>(null) }
@@ -784,6 +815,7 @@ fun VoiceQualityScreen(
     DisposableEffect(Unit) {
         onDispose {
             if (latestIsRecording) latestOnStopRecording()
+            soundEngine?.stopSpeaking()
         }
     }
 
@@ -836,7 +868,10 @@ fun VoiceQualityScreen(
                 title = "الصوت العذب",
                 subtitle = "استماع هادئ ومطمئن • تحكيم التجويد والترتيل والمقامات",
                 accentColor = BrightGold,
-                onBack = onBack,
+                onBack = {
+                    soundEngine?.stopSpeaking()
+                    onBack()
+                },
                 trailingContent = {
                     Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
                 }
@@ -844,8 +879,8 @@ fun VoiceQualityScreen(
 
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
+                    .weight(1f)
+                    .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -1042,6 +1077,13 @@ fun VoiceQualityScreen(
                                 }
                             }
                         }
+                        if (soundEngine != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            AiDeliveryModeSelector(
+                                selectedMode = aiMode,
+                                onSelectMode = { aiMode = it }
+                            )
+                        }
                     }
                 }
 
@@ -1077,6 +1119,9 @@ fun VoiceQualityScreen(
                         item {
                             VoiceQualityEvaluationCard(
                                 result = res,
+                                aiMode = aiMode,
+                                soundEngine = soundEngine,
+                                gender = gender,
                                 onSpeak = {
                                     onSpeakText("تقييم الصوت والجودة في ${res.mode.titleAr} لسورة ${res.surahName} آية ${res.ayahNumber}: الدرجة ${res.overallScore} في المئة. ${res.expertAdvice}")
                                 },
@@ -1146,6 +1191,14 @@ fun VoiceQualityScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                 }
             }
+
+            EmeraldSectionBottomBar(
+                onHome = {
+                    soundEngine?.stopSpeaking()
+                    onBack()
+                },
+                onSettings = onOpenSettings
+            )
         }
 
         if (showSurahPicker) {
@@ -1590,6 +1643,8 @@ private fun RecitationEvaluationCard(
     result: RecitationTestResult,
     userName: String,
     gender: UserGender,
+    aiMode: AiDeliveryMode = AiDeliveryMode.READ,
+    soundEngine: SoundEngine? = null,
     onSpeak: () -> Unit,
     onSave: () -> Unit
 ) {
@@ -1710,7 +1765,17 @@ private fun RecitationEvaluationCard(
             fontSize = 13.sp
         )
         Spacer(modifier = Modifier.height(4.dp))
-        Text(result.sheikhFeedback, color = IvoryText, lineHeight = 23.sp)
+        if (soundEngine != null) {
+            AiAdaptiveResponseView(
+                responseKey = "rec_${result.surahName}_${result.overallScore}_${result.sheikhFeedback.hashCode()}",
+                fullText = "نتيجة التسميع في سورة ${result.surahName}: التقدير ${result.gradeLabel} بنسبة ${result.overallScore} في المئة. ${result.sheikhFeedback}",
+                mode = aiMode,
+                soundEngine = soundEngine,
+                gender = gender
+            )
+        } else {
+            Text(result.sheikhFeedback, color = IvoryText, lineHeight = 23.sp)
+        }
 
         Spacer(modifier = Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1735,6 +1800,9 @@ private fun RecitationEvaluationCard(
 @Composable
 private fun VoiceQualityEvaluationCard(
     result: VoiceQualityResult,
+    aiMode: AiDeliveryMode = AiDeliveryMode.READ,
+    soundEngine: SoundEngine? = null,
+    gender: UserGender = UserGender.MALE,
     onSpeak: () -> Unit,
     onSave: () -> Unit
 ) {
@@ -1823,7 +1891,17 @@ private fun VoiceQualityEvaluationCard(
         Spacer(modifier = Modifier.height(10.dp))
         Text("نصيحة الخبير:", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         Spacer(modifier = Modifier.height(4.dp))
-        Text(result.expertAdvice, color = IvoryText, lineHeight = 23.sp)
+        if (soundEngine != null) {
+            AiAdaptiveResponseView(
+                responseKey = "vq_${result.surahName}_${result.ayahNumber}_${result.overallScore}_${result.expertAdvice.hashCode()}",
+                fullText = "تقييم الصوت والجودة في ${result.mode.titleAr}: الدرجة ${result.overallScore} في المئة. ${result.expertAdvice}",
+                mode = aiMode,
+                soundEngine = soundEngine,
+                gender = gender
+            )
+        } else {
+            Text(result.expertAdvice, color = IvoryText, lineHeight = 23.sp)
+        }
 
         Spacer(modifier = Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -97,9 +97,11 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.IslamicStaticCatalog
 import com.example.data.SoundEngine
+import com.example.model.AiDeliveryMode
 import com.example.model.QuranAyah
 import com.example.model.ReciterInfo
 import com.example.model.TafsirEntry
+import com.example.model.UserGender
 import com.example.model.UserProfile
 import com.example.model.VisualTafsirMode
 import com.example.model.VisualTafsirScene
@@ -157,6 +159,7 @@ fun VisualTafsirScreen(
     visualTafsirState: AiTaskState<List<VisualTafsirScene>>,
     surahTafsirState: AiTaskState<List<TafsirEntry>>,
     soundEngine: SoundEngine,
+    gender: UserGender = UserGender.MALE,
     onSelectSurah: (Int) -> Unit,
     onLoadRealTafsir: (Int) -> Unit,
     onRequestVisualTafsir: (VisualTafsirMode, String, Int, Int?, List<QuranAyah>) -> Unit,
@@ -164,9 +167,11 @@ fun VisualTafsirScreen(
     onSpeakNarrator: (String) -> Unit,
     onStopAudio: () -> Unit,
     onSaveTafsir: (String, String, String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     var activePrimaryTab by remember { mutableIntStateOf(0) } // 0 = التفسير الميسّر الموثق, 1 = العرض المرئي التوضيحي
+    var tafsirAiMode by remember { mutableStateOf(AiDeliveryMode.READ) }
     var chosenMode by remember { mutableStateOf(VisualTafsirMode.FULL_SURAH) }
     var chosenSurahNumber by remember(initialSurahNumber) { mutableIntStateOf(initialSurahNumber) }
     var chosenAyahInput by remember(initialAyahNumber) { mutableStateOf(initialAyahNumber.toString()) }
@@ -276,11 +281,7 @@ fun VisualTafsirScreen(
             overlayAlpha = 0.24f
         )
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
-        ) {
+        Column(modifier = Modifier.fillMaxSize()) {
             DistinctSectionTopBar(
                 title = "سينما التفسير المرئي",
                 subtitle = "مشاهد فيديو تفاعلية لأي سورة كاملة أو آية",
@@ -302,7 +303,8 @@ fun VisualTafsirScreen(
 
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -369,6 +371,11 @@ fun VisualTafsirScreen(
                             color = SoftChampagne,
                             fontSize = 12.sp,
                             lineHeight = 19.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        AiDeliveryModeSelector(
+                            selectedMode = tafsirAiMode,
+                            onSelectMode = { tafsirAiMode = it }
                         )
                     }
 
@@ -475,11 +482,17 @@ fun VisualTafsirScreen(
                                     }
                                 }
 
-                                SynchronizedSpeechCard(
-                                    title = "استمع للتفسير الميسّر بصوت متزامن",
-                                    textToSpeak = currentEntry.tafsirText,
-                                    soundEngine = soundEngine
-                                )
+                                RoyalCard(borderColor = RoyalGold) {
+                                    Text("التفسير الميسّر بالصوت أو القراءة", color = BrightGold, fontWeight = FontWeight.Bold)
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    AiAdaptiveResponseView(
+                                        responseKey = "tafsir_${chosenSurahNumber}_${currentEntry.ayahNumber}",
+                                        fullText = currentEntry.tafsirText,
+                                        mode = tafsirAiMode,
+                                        soundEngine = soundEngine,
+                                        gender = gender
+                                    )
+                                }
                             }
                         }
                         AiTaskState.Idle -> Unit
@@ -871,6 +884,15 @@ fun VisualTafsirScreen(
                 } // end activePrimaryTab == 1
                 Spacer(modifier = Modifier.height(10.dp))
             }
+
+            EmeraldSectionBottomBar(
+                onHome = {
+                    isPlaying = false
+                    onStopAudio()
+                    onBack()
+                },
+                onSettings = onOpenSettings
+            )
         }
     }
 

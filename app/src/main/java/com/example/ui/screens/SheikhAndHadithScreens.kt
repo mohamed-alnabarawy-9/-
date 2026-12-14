@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.IslamicStaticCatalog
 import com.example.data.SoundEngine
+import com.example.model.AiDeliveryMode
 import com.example.model.HadithEntry
 import com.example.model.SheikhChatMessage
 import com.example.model.UserGender
@@ -99,10 +101,12 @@ fun SheikhScreen(
     gender: UserGender = UserGender.MALE,
     onSendQuestion: (String) -> Unit,
     onSaveAnswer: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     var input by remember { mutableStateOf("") }
     var voiceNotice by remember { mutableStateOf<String?>(null) }
+    var aiMode by remember { mutableStateOf(AiDeliveryMode.READ) }
     DisposableEffect(Unit) {
         onDispose { soundEngine.stopSpeaking() }
     }
@@ -121,7 +125,6 @@ fun SheikhScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding()
                 .imePadding()
         ) {
             DistinctSectionTopBar(
@@ -230,6 +233,11 @@ fun SheikhScreen(
                             fontSize = 11.5.sp
                         )
                         Spacer(modifier = Modifier.height(10.dp))
+                        AiDeliveryModeSelector(
+                            selectedMode = aiMode,
+                            onSelectMode = { aiMode = it }
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
                         if (isStreaming) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -332,19 +340,20 @@ fun SheikhScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = msg.text,
-                            color = if (msg.isOutOfScopeWarning) ErrorCrimson else IvoryText,
-                            fontSize = 15.5.sp,
-                            lineHeight = 26.sp
-                        )
-                        if (!msg.isUser && !msg.isOutOfScopeWarning && msg.text != "..." && !isStreaming) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            SynchronizedSpeechCard(
-                                title = "الاستماع المتزامن لإجابة الشيخ",
-                                textToSpeak = msg.text,
+                        if (!msg.isUser && !msg.isOutOfScopeWarning && msg.id != "welcome" && msg.text != "..." && !isStreaming) {
+                            AiAdaptiveResponseView(
+                                responseKey = msg.id,
+                                fullText = msg.text,
+                                mode = aiMode,
                                 soundEngine = soundEngine,
                                 gender = gender
+                            )
+                        } else {
+                            Text(
+                                text = msg.text,
+                                color = if (msg.isOutOfScopeWarning) ErrorCrimson else IvoryText,
+                                fontSize = 15.5.sp,
+                                lineHeight = 26.sp
                             )
                         }
                     }
@@ -359,6 +368,14 @@ fun SheikhScreen(
                     )
                 }
             }
+
+            EmeraldSectionBottomBar(
+                onHome = {
+                    soundEngine.stopSpeaking()
+                    onBack()
+                },
+                onSettings = onOpenSettings
+            )
         }
     }
 }
@@ -371,8 +388,11 @@ fun HadithScreen(
     onQueryHadithAi: (String) -> Unit,
     onSpeakHadith: (String) -> Unit,
     onSaveHadith: (String, String, String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = المكتبة الموثقة, 1 = البحث والشرح الذكي
+    var aiMode by remember { mutableStateOf(AiDeliveryMode.READ) }
     var selectedCategoryId by remember { mutableStateOf(IslamicStaticCatalog.hadithCategories.first().id) }
     var customTopicInput by remember { mutableStateOf("") }
     var expandedHadithId by remember { mutableStateOf<String?>(null) }
@@ -385,6 +405,7 @@ fun HadithScreen(
         onResult = { spoken ->
             voiceNotice = null
             customTopicInput = spoken
+            activeTab = 1
             onQueryHadithAi(spoken)
         },
         onUnavailable = { msg -> voiceNotice = msg }
@@ -398,15 +419,16 @@ fun HadithScreen(
         EmeraldIslamicBackdrop()
 
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
+            modifier = Modifier.fillMaxSize()
         ) {
             DistinctSectionTopBar(
                 title = "قِسْمُ الأَحَادِيثِ",
                 subtitle = "صحيح السنة النبوية بشرحها وتخريجها",
                 accentColor = BrightGold,
-                onBack = onBack,
+                onBack = {
+                    soundEngine.stopSpeaking()
+                    onBack()
+                },
                 trailingContent = {
                     Icon(Icons.Filled.AutoStories, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
                 }
@@ -414,166 +436,204 @@ fun HadithScreen(
 
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .padding(horizontal = 12.dp),
                 contentPadding = PaddingValues(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Mint-Cream Rounded Search Pill ("البحث عن حديث")
                 item {
-                    OrnateParchmentCard(
-                        backgroundColor = MintCreamCard,
-                        borderColor = RoyalGold,
-                        contentPadding = PaddingValues(12.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedTextField(
-                            value = customTopicInput,
-                            onValueChange = { customTopicInput = it },
-                            placeholder = { Text("البحث عن حديث أو موضوع أو سؤال...", color = Color(0xFF4A6657)) },
-                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = DeepBronzeGold) },
-                            trailingIcon = {
-                                IconButton(
-                                    onClick = startVoiceInput,
-                                    modifier = Modifier.size(48.dp).testTag("hadith_voice_input_button")
-                                ) {
-                                    Icon(Icons.Filled.Mic, contentDescription = "بحث صوتي عن حديث", tint = EmeraldAccent)
-                                }
-                            },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("hadith_query_input"),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = EmeraldAccent,
-                                unfocusedBorderColor = RoyalGold,
-                                focusedTextColor = EmeraldDarkText,
-                                unfocusedTextColor = EmeraldDarkText
-                            )
-                        )
-                        if (voiceNotice != null) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(voiceNotice.orEmpty(), color = ErrorCrimson, fontSize = 11.5.sp)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Royal3DButton(
-                                text = "بحث وشرح الحديث",
-                                goldPrimary = true,
-                                testTag = "hadith_search_button",
-                                onClick = {
-                                    val q = customTopicInput.ifBlank { "أحاديث صحيحة في الأخلاق والذكر" }
-                                    onQueryHadithAi(q)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            Royal3DButton(
-                                text = "أجور عظيمة",
-                                goldPrimary = false,
-                                onClick = {
-                                    onQueryHadithAi("اذكر لي ٣ أحاديث صحيحة ذات أجر عظيم ومضاعف مع شرحها الميسر وتخريجها.")
-                                },
-                                modifier = Modifier.weight(0.9f)
-                            )
-                        }
-                    }
-                }
-
-                // 5 Populated Category Pill Tabs (plus any remaining scrollable)
-                item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        items(IslamicStaticCatalog.hadithCategories) { cat ->
-                            val selected = cat.id == selectedCategoryId
+                        listOf("المكتبة الموثقة" to 0, "البحث والشرح الذكي" to 1).forEach { (label, idx) ->
+                            val selected = activeTab == idx
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = if (selected) RoyalGold else EmeraldSurface.copy(alpha = 0.94f),
-                                border = BorderStroke(1.2.dp, if (selected) BrightGold else RoyalGold.copy(alpha = 0.7f)),
-                                modifier = Modifier.clickable { selectedCategoryId = cat.id }
+                                color = if (selected) RoyalGold else EmeraldCardElevated,
+                                border = BorderStroke(1.2.dp, BrightGold),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { activeTab = idx }
+                                    .testTag("hadith_tab_$idx")
                             ) {
                                 Text(
-                                    text = cat.titleAr,
+                                    text = label,
                                     color = if (selected) EmeraldDeep else SoftChampagne,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                when (hadithAiState) {
-                    AiTaskState.Loading -> {
-                        item {
-                            RoyalCard(borderColor = BrightGold) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text("جارٍ البحث والتحقق من صحة الأحاديث...", color = BrightGold)
-                                }
-                            }
-                        }
-                    }
-                    is AiTaskState.Error -> {
-                        item {
-                            RoyalCard(borderColor = ErrorCrimson) {
-                                Text(hadithAiState.message, color = ErrorCrimson)
-                            }
-                        }
-                    }
-                    is AiTaskState.Success -> {
-                        item {
-                            OrnateParchmentCard(backgroundColor = MintCreamCard, borderColor = BrightGold) {
-                                Text("نتيجة البحث والشرح الحديثي", style = MaterialTheme.typography.titleMedium, color = EmeraldDarkText)
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(hadithAiState.data, color = ParchmentDarkText, lineHeight = 23.sp)
-                                Spacer(modifier = Modifier.height(10.dp))
-                                SynchronizedSpeechCard(
-                                    title = "الاستماع المتزامن للشرح الحديثي",
-                                    textToSpeak = hadithAiState.data,
-                                    soundEngine = soundEngine,
-                                    gender = gender
+                // Mint-Cream Rounded Search Pill ("البحث عن حديث")
+                if (activeTab == 1) {
+                    item {
+                        OrnateParchmentCard(
+                            backgroundColor = MintCreamCard,
+                            borderColor = RoyalGold,
+                            contentPadding = PaddingValues(12.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = customTopicInput,
+                                onValueChange = { customTopicInput = it },
+                                placeholder = { Text("البحث عن حديث أو موضوع أو سؤال...", color = Color(0xFF4A6657)) },
+                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = DeepBronzeGold) },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = startVoiceInput,
+                                        modifier = Modifier.size(48.dp).testTag("hadith_voice_input_button")
+                                    ) {
+                                        Icon(Icons.Filled.Mic, contentDescription = "بحث صوتي عن حديث", tint = EmeraldAccent)
+                                    }
+                                },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("hadith_query_input"),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = EmeraldAccent,
+                                    unfocusedBorderColor = RoyalGold,
+                                    focusedTextColor = EmeraldDarkText,
+                                    unfocusedTextColor = EmeraldDarkText
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Royal3DButton(
-                                        text = "استماع سريع",
-                                        icon = Icons.AutoMirrored.Filled.VolumeUp,
-                                        goldPrimary = false,
-                                        onClick = { onSpeakHadith(hadithAiState.data) },
-                                        modifier = Modifier.weight(1f)
+                            )
+                            if (voiceNotice != null) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(voiceNotice.orEmpty(), color = ErrorCrimson, fontSize = 11.5.sp)
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            AiDeliveryModeSelector(
+                                selectedMode = aiMode,
+                                onSelectMode = { aiMode = it }
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Royal3DButton(
+                                    text = "بحث وشرح الحديث",
+                                    goldPrimary = true,
+                                    testTag = "hadith_search_button",
+                                    onClick = {
+                                        val q = customTopicInput.ifBlank { "أحاديث صحيحة في الأخلاق والذكر" }
+                                        onQueryHadithAi(q)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Royal3DButton(
+                                    text = "أجور عظيمة",
+                                    goldPrimary = false,
+                                    onClick = {
+                                        onQueryHadithAi("اذكر لي ٣ أحاديث صحيحة ذات أجر عظيم ومضاعف مع شرحها الميسر وتخريجها.")
+                                    },
+                                    modifier = Modifier.weight(0.9f)
+                                )
+                            }
+                        }
+                    }
+
+                    when (hadithAiState) {
+                        AiTaskState.Loading -> {
+                            item {
+                                RoyalCard(borderColor = BrightGold) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text("جارٍ البحث والتحقق من صحة الأحاديث...", color = BrightGold)
+                                    }
+                                }
+                            }
+                        }
+                        is AiTaskState.Error -> {
+                            item {
+                                RoyalCard(borderColor = ErrorCrimson) {
+                                    Text(hadithAiState.message, color = ErrorCrimson)
+                                }
+                            }
+                        }
+                        is AiTaskState.Success -> {
+                            item {
+                                OrnateParchmentCard(backgroundColor = MintCreamCard, borderColor = BrightGold) {
+                                    Text("نتيجة البحث والشرح الحديثي", style = MaterialTheme.typography.titleMedium, color = EmeraldDarkText)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    AiAdaptiveResponseView(
+                                        responseKey = "hadith_${hadithAiState.data.hashCode()}",
+                                        fullText = hadithAiState.data,
+                                        mode = aiMode,
+                                        soundEngine = soundEngine,
+                                        gender = gender,
+                                        textColor = ParchmentDarkText
                                     )
-                                    Royal3DButton(
-                                        text = "حفظ",
-                                        icon = Icons.Filled.BookmarkAdd,
-                                        goldPrimary = true,
-                                        onClick = { onSaveHadith("بحث حديثي", hadithAiState.data, "قسم الأحاديث") },
-                                        modifier = Modifier.weight(1f)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Royal3DButton(
+                                            text = "استماع سريع",
+                                            icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                            goldPrimary = false,
+                                            onClick = { onSpeakHadith(hadithAiState.data) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Royal3DButton(
+                                            text = "حفظ",
+                                            icon = Icons.Filled.BookmarkAdd,
+                                            goldPrimary = true,
+                                            onClick = { onSaveHadith("بحث حديثي", hadithAiState.data, "قسم الأحاديث") },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        AiTaskState.Idle -> Unit
+                    }
+                } else {
+                    // 5 Populated Category Pill Tabs (plus any remaining scrollable)
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            items(IslamicStaticCatalog.hadithCategories) { cat ->
+                                val selected = cat.id == selectedCategoryId
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) RoyalGold else EmeraldSurface.copy(alpha = 0.94f),
+                                    border = BorderStroke(1.2.dp, if (selected) BrightGold else RoyalGold.copy(alpha = 0.7f)),
+                                    modifier = Modifier.clickable { selectedCategoryId = cat.id }
+                                ) {
+                                    Text(
+                                        text = cat.titleAr,
+                                        color = if (selected) EmeraldDeep else SoftChampagne,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                                     )
                                 }
                             }
                         }
                     }
-                    AiTaskState.Idle -> Unit
-                }
 
-                // Mint-Cream Gold-Bordered Cards with Open Book Gold Icon & Populated Content
-                items(filteredHadiths, key = { it.id }) { h ->
-                    HadithMintCardItem(
-                        entry = h,
-                        soundEngine = soundEngine,
-                        gender = gender,
-                        isExpanded = expandedHadithId == h.id,
-                        onToggleExpand = {
-                            expandedHadithId = if (expandedHadithId == h.id) null else h.id
-                        },
-                        onListen = { onSpeakHadith("${h.text}. ${h.briefExplanation}") },
-                        onDeepExplain = {
-                            onQueryHadithAi("اشرح لي هذا الحديث شرحاً وافياً وبيّن فوائده التربوية والأجر المترتب عليه: ${h.text}")
-                        },
-                        onSave = {
-                            onSaveHadith(h.rewardOrLesson, "${h.text}\n\nالشرح: ${h.briefExplanation}", "${h.narrator} — ${h.grade}")
-                        }
-                    )
+                    // Mint-Cream Gold-Bordered Cards with Open Book Gold Icon & Populated Content
+                    items(filteredHadiths, key = { it.id }) { h ->
+                        HadithMintCardItem(
+                            entry = h,
+                            soundEngine = soundEngine,
+                            gender = gender,
+                            isExpanded = expandedHadithId == h.id,
+                            onToggleExpand = {
+                                expandedHadithId = if (expandedHadithId == h.id) null else h.id
+                            },
+                            onListen = { onSpeakHadith("${h.text}. ${h.briefExplanation}") },
+                            onDeepExplain = {
+                                activeTab = 1
+                                onQueryHadithAi("اشرح لي هذا الحديث شرحاً وافياً وبيّن فوائده التربوية والأجر المترتب عليه: ${h.text}")
+                            },
+                            onSave = {
+                                onSaveHadith(h.rewardOrLesson, "${h.text}\n\nالشرح: ${h.briefExplanation}", "${h.narrator} — ${h.grade}")
+                            }
+                        )
+                    }
                 }
 
                 item {
@@ -585,6 +645,14 @@ fun HadithScreen(
                     )
                 }
             }
+
+            EmeraldSectionBottomBar(
+                onHome = {
+                    soundEngine.stopSpeaking()
+                    onBack()
+                },
+                onSettings = onOpenSettings
+            )
         }
     }
 }
