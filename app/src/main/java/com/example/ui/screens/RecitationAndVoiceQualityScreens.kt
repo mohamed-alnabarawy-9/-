@@ -18,6 +18,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
@@ -88,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.core.NetworkStatus
 import com.example.data.IslamicStaticCatalog
 import com.example.data.SoundEngine
 import com.example.model.AiDeliveryMode
@@ -135,6 +139,7 @@ fun RecitationTestScreen(
     userName: String,
     gender: UserGender,
     soundEngine: SoundEngine? = null,
+    networkStatus: NetworkStatus? = null,
     onSelectSurah: (Int) -> Unit,
     onStartRecording: () -> Boolean,
     onStopRecording: () -> ByteArray?,
@@ -627,6 +632,12 @@ fun RecitationTestScreen(
                     }
                 }
 
+                if (networkStatus != null) {
+                    item {
+                        ConnectivityNoticeBanner(networkStatus = networkStatus)
+                    }
+                }
+
                 // 6. Sheikh Evaluation Result
                 when (recitationState) {
                     AiTaskState.Idle -> Unit
@@ -649,8 +660,10 @@ fun RecitationTestScreen(
                     }
                     is AiTaskState.Error -> {
                         item {
-                            RoyalCard(borderColor = ErrorCrimson) {
-                                Text(recitationState.message, color = ErrorCrimson)
+                            RoyalCard(borderColor = ErrorCrimson.copy(alpha = 0.85f)) {
+                                Text("تنبيه حول التسميع الذكي", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(recitationState.message, color = SoftChampagne, fontSize = 13.sp, lineHeight = 20.sp)
                             }
                         }
                     }
@@ -753,6 +766,7 @@ private fun ParchmentPillActionButton(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VoiceQualityScreen(
     selectedSurahNumber: Int,
@@ -765,6 +779,9 @@ fun VoiceQualityScreen(
     voiceQualityState: AiTaskState<VoiceQualityResult>,
     soundEngine: SoundEngine? = null,
     gender: UserGender = UserGender.MALE,
+    voiceCoachState: AiTaskState<String> = AiTaskState.Idle,
+    networkStatus: NetworkStatus? = null,
+    onAskVoiceCoach: (question: String, surahName: String, ayahNumber: Int, lastFeedback: String) -> Unit = { _, _, _, _ -> },
     onSelectSurah: (Int) -> Unit,
     onPlayReferenceAyah: (QuranAyah) -> Unit,
     onStartRecording: () -> Boolean,
@@ -796,6 +813,7 @@ fun VoiceQualityScreen(
     var showSurahPicker by remember { mutableStateOf(false) }
     var permissionMessage by remember { mutableStateOf<String?>(null) }
     var activeSweetTrackId by remember { mutableStateOf<String?>(null) }
+    var voiceCoachInput by remember { mutableStateOf("") }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -1087,6 +1105,12 @@ fun VoiceQualityScreen(
                     }
                 }
 
+                if (networkStatus != null) {
+                    item {
+                        ConnectivityNoticeBanner(networkStatus = networkStatus)
+                    }
+                }
+
                 // 4. AI Voice & Recitation Quality Result
                 when (voiceQualityState) {
                     AiTaskState.Idle -> Unit
@@ -1109,8 +1133,10 @@ fun VoiceQualityScreen(
                     }
                     is AiTaskState.Error -> {
                         item {
-                            RoyalCard(borderColor = ErrorCrimson) {
-                                Text(voiceQualityState.message, color = ErrorCrimson)
+                            RoyalCard(borderColor = ErrorCrimson.copy(alpha = 0.85f)) {
+                                Text("تنبيه حول التحكيم السحابي", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(voiceQualityState.message, color = SoftChampagne, fontSize = 13.sp, lineHeight = 20.sp)
                             }
                         }
                     }
@@ -1151,7 +1177,122 @@ fun VoiceQualityScreen(
                     }
                 }
 
-                // 5. "المقاطع" — 4 Gold-Bordered Emerald Capsule Waveform Track Cards (matching 34774011.jpeg)
+                // 5. Contextual Tajweed & Maqamat AI Coach
+                item {
+                    val lastFeedback = (voiceQualityState as? AiTaskState.Success)?.data?.expertAdvice.orEmpty()
+                    val ayahNum = targetAyah?.ayahNumber ?: selectedAyahNumber
+                    RoyalCard(borderColor = RoyalGold, containerColor = EmeraldCardElevated.copy(alpha = 0.94f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, tint = BrightGold, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "اسأل معلم التجويد والمقامات",
+                                color = BrightGold,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "اسأل عن مخارج الحروف، الغنة والمدود، أو المقام المناسب لسورة ${currentSurah.nameAr}:",
+                            color = SoftChampagne,
+                            fontSize = 12.5.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "إزاي أضبط الغنة والمد؟",
+                                "أين أقف وأبدأ في الآية؟",
+                                "إزاي أحافظ على نفسي في التلاوة؟",
+                                "إيه المقام المناسب للآية دي؟"
+                            ).forEach { chip ->
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = EmeraldDeep,
+                                    border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.78f)),
+                                    modifier = Modifier.clickable {
+                                        voiceCoachInput = chip
+                                        onAskVoiceCoach(chip, currentSurah.nameAr, ayahNum, lastFeedback)
+                                    }
+                                ) {
+                                    Text(
+                                        text = chip,
+                                        color = BrightGold,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = voiceCoachInput,
+                            onValueChange = { voiceCoachInput = it },
+                            placeholder = { Text("اكتب سؤالك في التجويد أو تحسين الصوت...", color = MutedSandText) },
+                            minLines = 2,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("voice_coach_input"),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = BrightGold,
+                                unfocusedBorderColor = DeepBronzeGold,
+                                focusedTextColor = IvoryText,
+                                unfocusedTextColor = IvoryText
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        when (voiceCoachState) {
+                            AiTaskState.Loading -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text("جارٍ إعداد نصيحة التجويد والأداء...", color = BrightGold, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            else -> {
+                                Royal3DButton(
+                                    text = "اسأل معلم التجويد",
+                                    icon = Icons.Filled.RecordVoiceOver,
+                                    goldPrimary = false,
+                                    testTag = "voice_coach_send",
+                                    onClick = {
+                                        val q = voiceCoachInput.trim().ifEmpty { "كيف أحسّن مخارج الحروف والمدود في هذه الآية؟" }
+                                        onAskVoiceCoach(q, currentSurah.nameAr, ayahNum, lastFeedback)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                        if (voiceCoachState is AiTaskState.Error) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(voiceCoachState.message, color = SoftChampagne, fontSize = 12.5.sp, lineHeight = 20.sp)
+                        } else if (voiceCoachState is AiTaskState.Success) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            if (soundEngine != null) {
+                                AiAdaptiveResponseView(
+                                    responseKey = "voice_coach_${voiceCoachState.data.hashCode()}",
+                                    fullText = voiceCoachState.data,
+                                    mode = aiMode,
+                                    soundEngine = soundEngine,
+                                    gender = gender
+                                )
+                            } else {
+                                StructuredArabicReadingView(fullText = voiceCoachState.data)
+                            }
+                        }
+                    }
+                }
+
+                // 6. "المقاطع" — 4 Gold-Bordered Emerald Capsule Waveform Track Cards (matching 34774011.jpeg)
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(

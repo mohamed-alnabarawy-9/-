@@ -235,19 +235,6 @@ fun QuranScreen(
     var paperTheme by remember { mutableStateOf(MushafPaperTheme.VINTAGE_PARCHMENT) }
     var continuousScrollMode by remember { mutableStateOf(false) }
     var showFullSurahVideoEdit by remember { mutableStateOf(false) }
-    var isLandscapeGateReady by remember { mutableStateOf(false) }
-
-    LaunchedEffect(showFullSurahVideoEdit, isLandscapeGateReady, selectedSurahNumber) {
-        if (showFullSurahVideoEdit) {
-            if (isLandscapeGateReady) {
-                if (playingAyahKey == null && ayahs.isNotEmpty()) {
-                    onStartFullSurah(currentReciter, 1)
-                }
-            } else {
-                onStopAudio()
-            }
-        }
-    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -484,9 +471,9 @@ fun QuranScreen(
                 }
             }
 
-            // Prominent "سماع السورة كاملة" Mode Launcher (Fade Out/In + Landscape Nature Edit)
+            // Prominent "سماع السورة كاملة" Mode Launcher (9:16 Vertical Portrait Immersive Experience)
             GlassEmeraldOvalPill(
-                label = "وضع الاستماع الكامل • عرض أفقي بالطبيعة",
+                label = "وضع الاستماع الغامر • ملء الشاشة",
                 icon = Icons.Filled.AutoAwesome,
                 onClick = {
                     onStopAudio()
@@ -856,7 +843,7 @@ fun QuranScreen(
                     }
                 }
                 Royal3DButton(
-                    text = "بدء سماع السورة كاملة بهذا القارئ (عرض أفقي)",
+                    text = "بدء سماع السورة كاملة بهذا القارئ (ملء الشاشة)",
                     icon = Icons.Filled.PlayArrow,
                     goldPrimary = true,
                     onClick = {
@@ -879,23 +866,13 @@ fun QuranScreen(
             ayahs.firstOrNull { it.ayahNumber == activeNum } ?: ayahs.firstOrNull()
         }
         val ayahNum = activeAyah?.ayahNumber ?: 1
-        CinematicLandscapeVideoEditOverlay(
-            headerTitle = "سورة ${currentSurahMeta.nameAr}",
-            sceneIndexBadge = "",
-            currentArabicText = activeAyah?.text
-                ?: "جارٍ تحميل سورة ${currentSurahMeta.nameAr}...",
-            secondaryCaption = null,
+        ImmersiveVerticalQuranOverlay(
+            currentArabicText = activeAyah?.text.orEmpty(),
             progress = audioProgress,
             isPlaying = isAudioStreaming,
-            sceneStepIndex = (ayahNum - 1).coerceAtLeast(0),
-            preferredBackdropRes = null,
-            reciters = IslamicStaticCatalog.reciters,
-            selectedReciter = currentReciter,
-            hideVerseNumbersAndBadges = true,
-            onSelectReciter = { chosenReciter ->
-                onUpdateDisplayPrefs(null, null, chosenReciter.id, null)
-                if (isLandscapeGateReady) {
-                    onRestartSurahFromAyah(chosenReciter, ayahNum)
+            onStartPlayback = {
+                if (playingAyahKey == null && ayahs.isNotEmpty()) {
+                    onStartFullSurah(currentReciter, ayahNum)
                 }
             },
             onTogglePlay = {
@@ -916,12 +893,8 @@ fun QuranScreen(
                 val nextNum = (ayahNum + 1).coerceAtMost(maxAyah)
                 onRestartSurahFromAyah(currentReciter, nextNum)
             },
-            onLandscapeGateStateChanged = { ready ->
-                isLandscapeGateReady = ready
-            },
             onDismiss = {
                 showFullSurahVideoEdit = false
-                isLandscapeGateReady = false
                 onStopAudio()
             }
         )

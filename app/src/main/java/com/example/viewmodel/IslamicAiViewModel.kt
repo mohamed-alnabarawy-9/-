@@ -3,6 +3,10 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AiErrorClassifier
+import com.example.core.ConnectivityState
+import com.example.core.NetworkMonitor
+import com.example.core.NetworkStatus
 import com.example.data.AiIslamicRepository
 import com.example.data.IslamicStaticCatalog
 import com.example.data.QuranNetworkRepository
@@ -28,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.net.UnknownHostException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -41,7 +46,8 @@ sealed interface AiTaskState<out T> {
 
 class IslamicAiViewModel(
     private val aiRepository: AiIslamicRepository,
-    private val soundEngine: SoundEngine
+    private val soundEngine: SoundEngine,
+    private val networkMonitor: NetworkMonitor? = null
 ) : ViewModel() {
 
     private companion object {
@@ -49,27 +55,44 @@ class IslamicAiViewModel(
         const val OUT_OF_SCOPE_MSG = "هذا السؤال غير مرتبط بالدين الإسلامي. يرجى سؤال سؤال آخر."
     }
 
+    val networkStatus: StateFlow<NetworkStatus> =
+        networkMonitor?.status ?: MutableStateFlow(
+            NetworkStatus(
+                state = ConnectivityState.ONLINE,
+                hasInternetCapability = true,
+                isValidated = true,
+                transportLabelAr = "متصل"
+            )
+        ).asStateFlow()
+
+    private fun isDeviceConnected(): Boolean =
+        networkMonitor?.isNetworkInterfaceConnected() ?: true
+
+    private fun offlineNoticeMessage(fallbackArabic: String): String =
+        AiErrorClassifier.classify(
+            error = UnknownHostException("No active network interface"),
+            networkConnected = false,
+            fallbackArabic = fallbackArabic
+        ).userMessageAr
+
     private fun friendlyAiError(e: Exception, fallbackArabic: String): String {
-        val raw = e.message.orEmpty().lowercase()
-        return when {
-            "app check" in raw || "attestation" in raw || "recaptcha" in raw ->
-                "تتطلب هذه الخدمة المباشرة اتصالاً نشطاً بالإنترنت حالياً، بينما تظل جميع السور والأدعية والأحاديث والمواقيت ودروس الصلاة متاحة بالكامل دون اتصال."
-            "network" in raw || "unable to resolve host" in raw || "connect" in raw ->
-                "لا يتوفر اتصال بالإنترنت حالياً. يمكنك استخدام المحتوى المدمج بالكامل أو إعادة المحاولة عند عودة الشبكة."
-            "quota" in raw || "429" in raw || "overloaded" in raw ->
-                "الخدمة مزدحمة مؤقتاً، انتظر لحظات ثم أعد المحاولة."
-            else -> fallbackArabic
-        }
+        val assessment = AiErrorClassifier.classify(
+            error = e,
+            networkConnected = isDeviceConnected(),
+            fallbackArabic = fallbackArabic
+        )
+        Log.w(TAG, "AI error classified as ${assessment.category}: ${assessment.technicalHintAr}", e)
+        return assessment.userMessageAr
     }
 
-    // 1. Sheikh Assistant ("اسأل الشيخ") — replaces previous visible answer instead of stacking
+    // 1. Sheikh Assistant ("اسأل الشيخ")
     private val sheikhConversationHistory = mutableListOf<Pair<Boolean, String>>()
     private val _sheikhMessages = MutableStateFlow<List<SheikhChatMessage>>(
         listOf(
             SheikhChatMessage(
                 id = "welcome",
                 isUser = false,
-                text = "السلام عليكم ورحمة الله وبركاته. أهلاً بك في قسم اسأل الشيخ؛ اختر «استماع» أو «قراءة» ثم اكتب سؤالك في القرآن الكريم أو السنة الصحيحة أو الفقه."
+                text = "السَّلَامُ عَلَيْكُمْ وَرَحْمَةُ اللَّهِ وَبَرَكَاتُهُ. أَهْلاً بِكَ فِي قِسْمِ «اسْأَلِ الشَّيْخَ»؛ اخْتَرْ «اسْتِمَاع» أَوْ «قِرَاءَة» ثُمَّ اكْتُبْ سُؤَالَكَ بِالفُصْحَى أَوْ بِالْعَامِّيَّةِ فِي الْقُرْآنِ أَوِ السُّنَّةِ أَوِ الْفِقْهِ."
             )
         )
     )
@@ -88,8 +111,14 @@ class IslamicAiViewModel(
         soundEngine.stopSpeaking()
 
         val userMsg = SheikhChatMessage("u_${System.currentTimeMillis()}", isUser = true, text = clean)
+        if (!isDeviceConnected()) {
+            _sheikhMessages.value = listOf(userMsg)
+            _sheikhError.value = offlineNoticeMessage("لا يتوفر اتصال بالإنترنت حالياً.")
+            return
+        }
+
         val botId = "b_${System.currentTimeMillis()}"
-        val historySnapshot = sheikhConversationHistory.takeLast(6).toList()
+        val historySnapshot = sheikhConversationHistory.takeLast(10).toList()
         _sheikhMessages.value = listOf(userMsg, SheikhChatMessage(botId, isUser = false, text = "..."))
         _isSheikhStreaming.value = true
 
@@ -106,10 +135,13 @@ class IslamicAiViewModel(
                 if (finalAnswer.isNotBlank()) {
                     sheikhConversationHistory.add(true to clean)
                     sheikhConversationHistory.add(false to finalAnswer)
+                    while (sheikhConversationHistory.size > 16) {
+                        sheikhConversationHistory.removeAt(0)
+                    }
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Sheikh timed out", e)
-                _sheikhError.value = "انتهت مهلة الاتصال بالشيخ، يُرجى المحاولة مجدداً."
+                _sheikhError.value = friendlyAiError(e, "انتهت مهلة الاتصال بالشيخ، يُرجى المحاولة مجدداً.")
                 _sheikhMessages.value = listOf(userMsg)
             } catch (e: CancellationException) {
                 throw e
@@ -151,6 +183,10 @@ class IslamicAiViewModel(
         ayahNumber: Int?,
         ayahs: List<QuranAyah>
     ) {
+        if (!isDeviceConnected()) {
+            _visualTafsirState.value = AiTaskState.Error(offlineNoticeMessage("تعذّر إنشاء العرض التوضيحي للتفسير."))
+            return
+        }
         _visualTafsirState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
@@ -169,7 +205,7 @@ class IslamicAiViewModel(
                 _visualTafsirState.value = AiTaskState.Success(scenes)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Visual tafsir timeout", e)
-                _visualTafsirState.value = AiTaskState.Error("استغرق تحضير العرض وقتاً أطول من المعتاد، يُرجى المحاولة مجدداً.")
+                _visualTafsirState.value = AiTaskState.Error(friendlyAiError(e, "استغرق تحضير العرض وقتاً أطول من المعتاد، يُرجى المحاولة مجدداً."))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -186,13 +222,17 @@ class IslamicAiViewModel(
     fun verifyDailyConcept(query: String) {
         val clean = query.trim()
         if (clean.isEmpty()) return
+        if (!isDeviceConnected()) {
+            _conceptCheckState.value = AiTaskState.Error(offlineNoticeMessage("تعذّر التحقق من المفهوم."))
+            return
+        }
         _conceptCheckState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
                 val res = aiRepository.verifyDailyConcept(clean)
                 _conceptCheckState.value = AiTaskState.Success(res)
             } catch (e: TimeoutCancellationException) {
-                _conceptCheckState.value = AiTaskState.Error("انتهت المهلة، أعد المحاولة.")
+                _conceptCheckState.value = AiTaskState.Error(friendlyAiError(e, "انتهت المهلة، أعد المحاولة."))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -221,6 +261,10 @@ class IslamicAiViewModel(
     }
 
     fun refreshDailyFactsWithAi() {
+        if (!isDeviceConnected()) {
+            _dailyFactsAiState.value = AiTaskState.Error(offlineNoticeMessage("تعذّر تحديث المعلومات اليومية."))
+            return
+        }
         _dailyFactsAiState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
@@ -234,7 +278,7 @@ class IslamicAiViewModel(
                     _dailyFactsAiState.value = AiTaskState.Error("لم تصل معلومات كافية.")
                 }
             } catch (e: TimeoutCancellationException) {
-                _dailyFactsAiState.value = AiTaskState.Error("انتهت المهلة، حاول مجدداً.")
+                _dailyFactsAiState.value = AiTaskState.Error(friendlyAiError(e, "انتهت المهلة، حاول مجدداً."))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -254,6 +298,10 @@ class IslamicAiViewModel(
     fun queryHadith(prompt: String) {
         val clean = prompt.trim()
         if (clean.isEmpty()) return
+        if (!isDeviceConnected()) {
+            _hadithAiState.value = AiTaskState.Error(offlineNoticeMessage("تعذّر جلب الأحاديث."))
+            return
+        }
         _hadithAiState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
@@ -261,7 +309,7 @@ class IslamicAiViewModel(
                     _hadithAiState.value = AiTaskState.Success(text)
                 }
             } catch (e: TimeoutCancellationException) {
-                _hadithAiState.value = AiTaskState.Error("انتهت المهلة أثناء البحث عن الأحاديث.")
+                _hadithAiState.value = AiTaskState.Error(friendlyAiError(e, "انتهت المهلة أثناء البحث عن الأحاديث."))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -289,13 +337,17 @@ class IslamicAiViewModel(
         lastDuaNeed = clean
         _offlineSemanticDuaResult.value = IslamicStaticCatalog.searchOfflineSemanticDuaAndHadith(clean)
         _duaTimingState.value = AiTaskState.Idle
+        if (!isDeviceConnected()) {
+            _duaResultState.value = AiTaskState.Error(offlineNoticeMessage("تم عرض الأدعية والأحاديث الموثقة أدناه."))
+            return
+        }
         _duaResultState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
                 val res = aiRepository.recommendDuas(clean, userName, gender)
                 _duaResultState.value = AiTaskState.Success(res)
             } catch (e: TimeoutCancellationException) {
-                _duaResultState.value = AiTaskState.Error("انتهت المهلة، يمكنك الاعتماد على النتائج الموثقة بالأسفل أو إعادة المحاولة.")
+                _duaResultState.value = AiTaskState.Error(friendlyAiError(e, "انتهت المهلة، يمكنك الاعتماد على النتائج الموثقة بالأسفل أو إعادة المحاولة."))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -307,13 +359,17 @@ class IslamicAiViewModel(
 
     fun requestDuaPreferredTimings() {
         val currentDuas = (_duaResultState.value as? AiTaskState.Success)?.data?.duas ?: return
+        if (!isDeviceConnected()) {
+            _duaTimingState.value = AiTaskState.Error(offlineNoticeMessage("تعذّر جلب أوقات الدعاء المستحبة."))
+            return
+        }
         _duaTimingState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
                 val guidance = aiRepository.getDuaPreferredTimings(lastDuaNeed, currentDuas.map { it.title })
                 _duaTimingState.value = AiTaskState.Success(guidance)
             } catch (e: TimeoutCancellationException) {
-                _duaTimingState.value = AiTaskState.Error("انتهت المهلة، أعد المحاولة.")
+                _duaTimingState.value = AiTaskState.Error(friendlyAiError(e, "انتهت المهلة، أعد المحاولة."))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -337,13 +393,17 @@ class IslamicAiViewModel(
         if (clean.isEmpty()) return
         currentGoals = clean
         _generatedScheduleState.value = AiTaskState.Idle
+        if (!isDeviceConnected()) {
+            _clarifyingQuestionsState.value = AiTaskState.Error(offlineNoticeMessage("تعذّر توليد الأسئلة."))
+            return
+        }
         _clarifyingQuestionsState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
                 val qs = aiRepository.generateClarifyingDayQuestions(clean, userName, gender)
                 _clarifyingQuestionsState.value = AiTaskState.Success(qs)
             } catch (e: TimeoutCancellationException) {
-                _clarifyingQuestionsState.value = AiTaskState.Error("انتهت المهلة، حاول مجدداً.")
+                _clarifyingQuestionsState.value = AiTaskState.Error(friendlyAiError(e, "انتهت المهلة، حاول مجدداً."))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -360,6 +420,10 @@ class IslamicAiViewModel(
         userName: String,
         gender: UserGender
     ) {
+        if (!isDeviceConnected()) {
+            _generatedScheduleState.value = AiTaskState.Error(offlineNoticeMessage("تعذّر إنشاء الجدول."))
+            return
+        }
         _generatedScheduleState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
@@ -373,7 +437,7 @@ class IslamicAiViewModel(
                 )
                 _generatedScheduleState.value = AiTaskState.Success(result)
             } catch (e: TimeoutCancellationException) {
-                _generatedScheduleState.value = AiTaskState.Error("انتهت المهلة أثناء ترتيب الجدول.")
+                _generatedScheduleState.value = AiTaskState.Error(friendlyAiError(e, "انتهت المهلة أثناء ترتيب الجدول."))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -388,13 +452,17 @@ class IslamicAiViewModel(
     val prayerBenefitState: StateFlow<AiTaskState<String>> = _prayerBenefitState.asStateFlow()
 
     fun speakPrayerBenefits(userName: String, gender: UserGender, prayerName: String) {
+        if (!isDeviceConnected()) {
+            _prayerBenefitState.value = AiTaskState.Error(offlineNoticeMessage("تعذّر توليد الشرح الصوتي."))
+            return
+        }
         _prayerBenefitState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
                 val speechText = aiRepository.generatePrayerBenefitNarration(userName, gender, prayerName)
                 _prayerBenefitState.value = AiTaskState.Success(speechText)
             } catch (e: TimeoutCancellationException) {
-                _prayerBenefitState.value = AiTaskState.Error("انتهت المهلة، حاول مجدداً.")
+                _prayerBenefitState.value = AiTaskState.Error(friendlyAiError(e, "انتهت المهلة، حاول مجدداً."))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -426,6 +494,10 @@ class IslamicAiViewModel(
             _recitationTestState.value = AiTaskState.Error("سجّل صوتك أو اكتب التسميع أولاً ليراجعه الشيخ.")
             return
         }
+        if (!isDeviceConnected()) {
+            _recitationTestState.value = AiTaskState.Error(offlineNoticeMessage("تعذّر تقييم التسميع."))
+            return
+        }
         _recitationTestState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
@@ -441,7 +513,7 @@ class IslamicAiViewModel(
                 )
                 _recitationTestState.value = AiTaskState.Success(res)
             } catch (e: TimeoutCancellationException) {
-                _recitationTestState.value = AiTaskState.Error("انتهت مهلة تحليل التسميع، حاول مجدداً.")
+                _recitationTestState.value = AiTaskState.Error(friendlyAiError(e, "انتهت مهلة تحليل التسميع، حاول مجدداً."))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -473,6 +545,10 @@ class IslamicAiViewModel(
             _voiceQualityState.value = AiTaskState.Error("يرجى تسجيل تلاوتك للآية أولاً ليتمكن المحكّم من تقييم الصوت والجودة.")
             return
         }
+        if (!isDeviceConnected()) {
+            _voiceQualityState.value = AiTaskState.Error(offlineNoticeMessage("تعذّر تقييم الصوت والجودة."))
+            return
+        }
         _voiceQualityState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
@@ -488,7 +564,7 @@ class IslamicAiViewModel(
                 )
                 _voiceQualityState.value = AiTaskState.Success(res)
             } catch (e: TimeoutCancellationException) {
-                _voiceQualityState.value = AiTaskState.Error("انتهت مهلة تحليل التلاوة، أعد المحاولة.")
+                _voiceQualityState.value = AiTaskState.Error(friendlyAiError(e, "انتهت مهلة تحليل التلاوة، أعد المحاولة."))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -497,4 +573,166 @@ class IslamicAiViewModel(
             }
         }
     }
+
+    // 11. Contextual AI Problem-Solving for «صلِّ صح»
+    private val prayerGuidanceHistory = mutableListOf<Pair<Boolean, String>>()
+    private val _prayerGuidanceMessages = MutableStateFlow<List<SheikhChatMessage>>(emptyList())
+    val prayerGuidanceMessages: StateFlow<List<SheikhChatMessage>> = _prayerGuidanceMessages.asStateFlow()
+
+    private val _isPrayerGuidanceStreaming = MutableStateFlow(false)
+    val isPrayerGuidanceStreaming: StateFlow<Boolean> = _isPrayerGuidanceStreaming.asStateFlow()
+
+    private val _prayerGuidanceError = MutableStateFlow<String?>(null)
+    val prayerGuidanceError: StateFlow<String?> = _prayerGuidanceError.asStateFlow()
+
+    fun askPrayerGuidance(
+        question: String,
+        prayerContext: String,
+        userName: String,
+        gender: UserGender
+    ) {
+        val clean = question.trim()
+        if (clean.isEmpty() || _isPrayerGuidanceStreaming.value) return
+        _prayerGuidanceError.value = null
+        soundEngine.stopSpeaking()
+
+        val userMsg = SheikhChatMessage("pg_u_${System.currentTimeMillis()}", isUser = true, text = clean)
+        if (!isDeviceConnected()) {
+            _prayerGuidanceMessages.value = listOf(userMsg)
+            _prayerGuidanceError.value = offlineNoticeMessage("تعذّر الاتصال بمساعد الصلاة.")
+            return
+        }
+
+        val botId = "pg_b_${System.currentTimeMillis()}"
+        val historySnapshot = prayerGuidanceHistory.takeLast(6).toList()
+        _prayerGuidanceMessages.value = listOf(userMsg, SheikhChatMessage(botId, isUser = false, text = "..."))
+        _isPrayerGuidanceStreaming.value = true
+
+        viewModelScope.launch {
+            try {
+                var finalAnswer = ""
+                aiRepository.askPrayerSituationalGuidance(
+                    question = clean,
+                    prayerContext = prayerContext,
+                    history = historySnapshot,
+                    userName = userName,
+                    gender = gender
+                ).collect { partial ->
+                    finalAnswer = partial
+                    _prayerGuidanceMessages.value = _prayerGuidanceMessages.value.map { msg ->
+                        if (msg.id == botId) msg.copy(text = partial) else msg
+                    }
+                }
+                if (finalAnswer.isNotBlank()) {
+                    prayerGuidanceHistory.add(true to clean)
+                    prayerGuidanceHistory.add(false to finalAnswer)
+                    while (prayerGuidanceHistory.size > 10) {
+                        prayerGuidanceHistory.removeAt(0)
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                _prayerGuidanceError.value = friendlyAiError(e, "انتهت المهلة أثناء جلب التوجيه الفقهي.")
+                _prayerGuidanceMessages.value = listOf(userMsg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Prayer guidance error", e)
+                _prayerGuidanceError.value = friendlyAiError(e, "تعذّر جلب التوجيه الفقهي للصلاة.")
+                _prayerGuidanceMessages.value = listOf(userMsg)
+            } finally {
+                _isPrayerGuidanceStreaming.value = false
+            }
+        }
+    }
+
+    // 12. Contextual AI Coach for «الازدياد المعلوماتي»
+    private val _growthCoachState = MutableStateFlow<AiTaskState<String>>(AiTaskState.Idle)
+    val growthCoachState: StateFlow<AiTaskState<String>> = _growthCoachState.asStateFlow()
+
+    fun resetGrowthCoach() {
+        _growthCoachState.value = AiTaskState.Idle
+    }
+
+    fun askGrowthCoach(
+        question: String,
+        goals: String,
+        prayers: List<PrayerTimeEntry>,
+        userName: String,
+        gender: UserGender
+    ) {
+        val clean = question.trim()
+        if (clean.isEmpty()) return
+        if (!isDeviceConnected()) {
+            _growthCoachState.value = AiTaskState.Error(offlineNoticeMessage("تعذّر الاتصال بمستشار التخطيط."))
+            return
+        }
+        _growthCoachState.value = AiTaskState.Loading
+        viewModelScope.launch {
+            try {
+                aiRepository.askGrowthCoachFollowUp(
+                    question = clean,
+                    currentGoals = goals.ifBlank { currentGoals },
+                    prayers = prayers,
+                    userName = userName,
+                    gender = gender
+                ).collect { partial ->
+                    _growthCoachState.value = AiTaskState.Success(partial)
+                }
+            } catch (e: TimeoutCancellationException) {
+                _growthCoachState.value = AiTaskState.Error(friendlyAiError(e, "انتهت المهلة، حاول مجدداً."))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Growth coach error", e)
+                _growthCoachState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر جلب الاستشارة اليومية."))
+            }
+        }
+    }
+
+    // 13. Contextual AI Coach for «الصوت العذب» & «التسميع»
+    private val _voiceCoachState = MutableStateFlow<AiTaskState<String>>(AiTaskState.Idle)
+    val voiceCoachState: StateFlow<AiTaskState<String>> = _voiceCoachState.asStateFlow()
+
+    fun resetVoiceCoach() {
+        _voiceCoachState.value = AiTaskState.Idle
+    }
+
+    fun askVoiceCoach(
+        question: String,
+        surahName: String,
+        ayahNumber: Int,
+        lastFeedback: String,
+        userName: String,
+        gender: UserGender
+    ) {
+        val clean = question.trim()
+        if (clean.isEmpty()) return
+        if (!isDeviceConnected()) {
+            _voiceCoachState.value = AiTaskState.Error(offlineNoticeMessage("تعذّر الاتصال بمعلم التجويد."))
+            return
+        }
+        _voiceCoachState.value = AiTaskState.Loading
+        viewModelScope.launch {
+            try {
+                aiRepository.askVoiceCoachFollowUp(
+                    question = clean,
+                    surahName = surahName,
+                    ayahNumber = ayahNumber,
+                    lastFeedback = lastFeedback,
+                    userName = userName,
+                    gender = gender
+                ).collect { partial ->
+                    _voiceCoachState.value = AiTaskState.Success(partial)
+                }
+            } catch (e: TimeoutCancellationException) {
+                _voiceCoachState.value = AiTaskState.Error(friendlyAiError(e, "انتهت المهلة، حاول مجدداً."))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Voice coach error", e)
+                _voiceCoachState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر جلب توجيه معلم التجويد."))
+            }
+        }
+    }
 }
+

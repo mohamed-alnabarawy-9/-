@@ -1,15 +1,20 @@
 package com.example.data
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Log
 import com.example.model.UserGender
+import com.example.model.VoiceGenderMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,10 +33,27 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "SoundEngine"
+private const val VOICE_PREFS_NAME = "aldeen_voice_prefs"
+private const val KEY_VOICE_GENDER_MODE = "voice_gender_mode"
+private const val KEY_SELECTED_ARABIC_VOICE = "selected_arabic_voice_name"
+
+data class VoiceAvailabilityReport(
+    val ttsInitialized: Boolean = false,
+    val totalArabicVoices: Int = 0,
+    val maleVoiceNames: List<String> = emptyList(),
+    val femaleVoiceNames: List<String> = emptyList(),
+    val unclassifiedVoiceNames: List<String> = emptyList(),
+    val activeVoiceName: String? = null,
+    val activeVoiceMatchesRequestedGender: Boolean = false,
+    val isUsingPitchAdjustmentFallback: Boolean = false,
+    val honestStatusAr: String = "جارٍ فحص أصوات القراءة العربية المتاحة على جهازك..."
+)
 
 class SoundEngine(context: Context) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val voicePrefs = appContext.getSharedPreferences(VOICE_PREFS_NAME, Context.MODE_PRIVATE)
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     private val downloadClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -46,7 +68,6 @@ class SoundEngine(context: Context) {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var currentGender = UserGender.MALE
     private var ttsFallbackJob: Job? = null
     private var receivedRangeCallback = false
     private var activeSpokenFullText: String = ""
@@ -58,6 +79,59 @@ class SoundEngine(context: Context) {
     private var recordMeterJob: Job? = null
     private val recordedAudioFile = File(appContext.cacheDir, "recitation_capture.m4a")
     private val adhanDir = File(appContext.filesDir, "adhan").apply { if (!exists()) mkdirs() }
+
+    private var currentFocusRequest: AudioFocusRequest? = null
+    private var wasStreamPausedByFocusLoss = false
+    private var wasTtsPausedByFocusLoss = false
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                wasStreamPausedByFocusLoss = false
+                wasTtsPausedByFocusLoss = false
+                if (_isAudioStreaming.value) pauseAudioStream(byFocusLoss = true)
+                if (_isSpeaking.value) pauseSpeaking()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (_isAudioStreaming.value) {
+                    wasStreamPausedByFocusLoss = true
+                    pauseAudioStream(byFocusLoss = true)
+                }
+                if (_isSpeaking.value) {
+                    wasTtsPausedByFocusLoss = true
+                    pauseSpeaking()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                try {
+                    mediaPlayer?.setVolume(0.28f, 0.28f)
+                } catch (_: Exception) {
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                try {
+                    mediaPlayer?.setVolume(1.0f, 1.0f)
+                } catch (_: Exception) {
+                }
+                if (wasStreamPausedByFocusLoss) {
+                    wasStreamPausedByFocusLoss = false
+                    resumeAudioStream()
+                }
+                if (wasTtsPausedByFocusLoss && _isSpeechPaused.value) {
+                    wasTtsPausedByFocusLoss = false
+                    resumeSpeaking()
+                }
+            }
+        }
+    }
+
+    private val _voiceGenderMode = MutableStateFlow(
+        VoiceGenderMode.fromRaw(voicePrefs.getString(KEY_VOICE_GENDER_MODE, VoiceGenderMode.MALE.name))
+    )
+    val voiceGenderMode: StateFlow<VoiceGenderMode> = _voiceGenderMode.asStateFlow()
+
+    private val _voiceAvailability = MutableStateFlow(VoiceAvailabilityReport())
+    val voiceAvailability: StateFlow<VoiceAvailabilityReport> = _voiceAvailability.asStateFlow()
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
@@ -77,7 +151,9 @@ class SoundEngine(context: Context) {
     private val _availableArabicVoices = MutableStateFlow<List<String>>(emptyList())
     val availableArabicVoices: StateFlow<List<String>> = _availableArabicVoices.asStateFlow()
 
-    private val _selectedVoiceName = MutableStateFlow<String?>(null)
+    private val _selectedVoiceName = MutableStateFlow<String?>(
+        voicePrefs.getString(KEY_SELECTED_ARABIC_VOICE, null)
+    )
     val selectedVoiceName: StateFlow<String?> = _selectedVoiceName.asStateFlow()
 
     private val _isAudioStreaming = MutableStateFlow(false)
@@ -109,6 +185,54 @@ class SoundEngine(context: Context) {
         refreshDownloadedAdhanIds()
     }
 
+    private fun requestFocus(usage: Int, contentType: Int, focusGain: Int): Boolean {
+        val am = audioManager ?: return true
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                currentFocusRequest?.let { prev ->
+                    try { am.abandonAudioFocusRequest(prev) } catch (_: Exception) {}
+                }
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(usage)
+                    .setContentType(contentType)
+                    .build()
+                val req = AudioFocusRequest.Builder(focusGain)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(true)
+                    .setWillPauseWhenDucked(contentType == AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build()
+                currentFocusRequest = req
+                am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    audioFocusListener,
+                    if (usage == AudioAttributes.USAGE_ALARM) AudioManager.STREAM_ALARM else AudioManager.STREAM_MUSIC,
+                    focusGain
+                ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun abandonFocus() {
+        val am = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                currentFocusRequest?.let { req ->
+                    am.abandonAudioFocusRequest(req)
+                    currentFocusRequest = null
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusListener)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun initTts() {
         try {
             tts = TextToSpeech(appContext) { status ->
@@ -119,16 +243,8 @@ class SoundEngine(context: Context) {
                     if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                         engine.setLanguage(Locale.forLanguageTag("ar"))
                     }
-                    val arVoices = try {
-                        engine.voices.orEmpty()
-                            .filter { it.locale.language == "ar" }
-                            .map { it.name }
-                            .sorted()
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                    _availableArabicVoices.value = arVoices
-                    applyGenderVoice(currentGender)
+                    refreshAvailableVoicesInternal(engine)
+                    applyVoicePreferences(engine)
 
                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
@@ -156,6 +272,7 @@ class SoundEngine(context: Context) {
                                 _spokenRange.value = null
                                 lastReportedStartIndex = 0
                                 resumeOffsetIndex = 0
+                                abandonFocus()
                             }
                         }
 
@@ -166,20 +283,63 @@ class SoundEngine(context: Context) {
                             _isSpeaking.value = false
                             _isSpeechPaused.value = false
                             _spokenRange.value = null
+                            abandonFocus()
                         }
                     })
                     ttsReady = true
+                } else {
+                    _voiceAvailability.value = VoiceAvailabilityReport(
+                        ttsInitialized = false,
+                        honestStatusAr = "محرك النطق الآلي غير مفعّل أو يحتاج تثبيت بيانات اللغة العربية من إعدادات الجهاز."
+                    )
                 }
             }
         } catch (e: Exception) {
             Log.w(TAG, "TTS init failed gracefully", e)
+            _voiceAvailability.value = VoiceAvailabilityReport(
+                ttsInitialized = false,
+                honestStatusAr = "تعذّر تشغيل محرك النطق على هذا الجهاز."
+            )
         }
     }
 
-    fun setGender(gender: UserGender) {
-        currentGender = gender
-        if (ttsReady) {
-            applyGenderVoice(gender)
+    private fun refreshAvailableVoicesInternal(engine: TextToSpeech) {
+        val arVoices = try {
+            engine.voices.orEmpty()
+                .filter { it.locale.language == "ar" }
+                .sortedBy { it.name }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        _availableArabicVoices.value = arVoices.map { it.name }
+    }
+
+    fun setVoiceGenderMode(mode: VoiceGenderMode) {
+        _voiceGenderMode.value = mode
+        voicePrefs.edit().putString(KEY_VOICE_GENDER_MODE, mode.name).apply()
+        val engine = tts
+        if (ttsReady && engine != null) {
+            // Clear custom voice if it contradicts newly requested explicit gender mode
+            val curSelected = _selectedVoiceName.value
+            if (!curSelected.isNullOrBlank()) {
+                val detected = classifyVoiceNameGender(curSelected)
+                if (detected != null && detected != mode) {
+                    _selectedVoiceName.value = null
+                    voicePrefs.edit().remove(KEY_SELECTED_ARABIC_VOICE).apply()
+                }
+            }
+            applyVoicePreferences(engine)
+        } else {
+            _voiceAvailability.value = _voiceAvailability.value.copy(
+                honestStatusAr = evaluateAvailabilityMessage(
+                    mode = mode,
+                    total = 0,
+                    maleCount = 0,
+                    femaleCount = 0,
+                    matched = false,
+                    ttsReady = false
+                )
+            )
         }
     }
 
@@ -196,57 +356,87 @@ class SoundEngine(context: Context) {
 
     fun selectArabicVoice(voiceName: String?) {
         _selectedVoiceName.value = voiceName
+        if (voiceName.isNullOrBlank()) {
+            voicePrefs.edit().remove(KEY_SELECTED_ARABIC_VOICE).apply()
+        } else {
+            voicePrefs.edit().putString(KEY_SELECTED_ARABIC_VOICE, voiceName).apply()
+        }
         val engine = tts ?: return
         if (!ttsReady) return
-        try {
-            if (voiceName != null) {
-                val target = engine.voices.orEmpty().firstOrNull { it.name == voiceName }
-                if (target != null) {
-                    engine.voice = target
-                }
-            } else {
-                applyGenderVoice(currentGender)
-            }
-        } catch (_: Exception) {
-        }
+        applyVoicePreferences(engine)
     }
 
-    private fun applyGenderVoice(gender: UserGender) {
-        val engine = tts ?: return
+    fun buildInstallTtsDataIntent(): Intent =
+        Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
+
+    fun buildSystemTtsSettingsIntent(): Intent =
+        Intent("com.android.settings.TTS_SETTINGS")
+
+    private fun applyVoicePreferences(engine: TextToSpeech) {
         try {
-            val selectedName = _selectedVoiceName.value
+            val mode = _voiceGenderMode.value
             val voices = engine.voices.orEmpty().filter { it.locale.language == "ar" }
-            val matched = if (!selectedName.isNullOrBlank()) {
-                voices.firstOrNull { it.name == selectedName }
+            val maleVoices = voices.filter { classifyVoiceGender(it) == VoiceGenderMode.MALE }.map { it.name }
+            val femaleVoices = voices.filter { classifyVoiceGender(it) == VoiceGenderMode.FEMALE }.map { it.name }
+            val unclassified = voices.filter { classifyVoiceGender(it) == null }.map { it.name }
+
+            val explicitName = _selectedVoiceName.value
+            val chosenExplicit = if (!explicitName.isNullOrBlank()) {
+                voices.firstOrNull { it.name == explicitName }
+            } else null
+
+            val genderMatchedVoice = if (chosenExplicit != null) {
+                chosenExplicit
             } else {
-                val desiredKeywords = if (gender == UserGender.FEMALE) {
-                    listOf("female", "f0", "wavenet-a", "wavenet-d", "standard-a", "standard-d", "salma", "laila", "fatima")
-                } else {
-                    listOf("male", "m0", "wavenet-b", "wavenet-c", "standard-b", "standard-c", "tariq", "omar", "ahmed")
-                }
-                voices.firstOrNull { v ->
-                    val name = v.name.lowercase()
-                    desiredKeywords.any { key -> key in name }
-                }
+                val targetNames = if (mode == VoiceGenderMode.FEMALE) femaleVoices else maleVoices
+                voices.firstOrNull { it.name in targetNames } ?: voices.firstOrNull()
             }
-            if (matched != null) {
-                engine.voice = matched
-                if (_selectedVoiceName.value == null) {
-                    _selectedVoiceName.value = matched.name
-                }
+
+            if (genderMatchedVoice != null) {
+                engine.voice = genderMatchedVoice
             }
-            engine.setPitch(if (gender == UserGender.MALE) 0.94f else 1.06f)
+
+            val detectedActiveGender = genderMatchedVoice?.let { classifyVoiceGender(it) }
+            val matchesRequested = detectedActiveGender == mode
+            val usingPitchFallback = !matchesRequested && voices.isNotEmpty()
+
+            // Only adjust pitch subtly when device does NOT expose a distinct native voice of requested gender
+            val targetPitch = when {
+                matchesRequested -> 1.0f
+                mode == VoiceGenderMode.MALE -> 0.89f
+                else -> 1.11f
+            }
+            engine.setPitch(targetPitch)
             engine.setSpeechRate(_speechRate.value)
+
+            _voiceAvailability.value = VoiceAvailabilityReport(
+                ttsInitialized = true,
+                totalArabicVoices = voices.size,
+                maleVoiceNames = maleVoices,
+                femaleVoiceNames = femaleVoices,
+                unclassifiedVoiceNames = unclassified,
+                activeVoiceName = genderMatchedVoice?.name,
+                activeVoiceMatchesRequestedGender = matchesRequested,
+                isUsingPitchAdjustmentFallback = usingPitchFallback,
+                honestStatusAr = evaluateAvailabilityMessage(
+                    mode = mode,
+                    total = voices.size,
+                    maleCount = maleVoices.size,
+                    femaleCount = femaleVoices.size,
+                    matched = matchesRequested,
+                    ttsReady = true
+                )
+            )
         } catch (e: Exception) {
-            Log.w(TAG, "Unable to apply gender voice", e)
+            Log.w(TAG, "Unable to apply voice preferences", e)
         }
     }
 
-    fun speakArabic(text: String, gender: UserGender = currentGender) {
-        setGender(gender)
+    fun speakArabic(text: String) {
         val clean = cleanForSpeech(text)
         if (clean.isEmpty()) return
 
+        stopAudioStream()
         activeSpokenFullText = clean
         _spokenText.value = clean
         _spokenRange.value = null
@@ -258,6 +448,28 @@ class SoundEngine(context: Context) {
         speakChunkFrom(0)
     }
 
+    /**
+     * Compatibility overload: accepts optional UserGender from older call sites WITHOUT
+     * overwriting the user's explicit VoiceGenderMode preference.
+     */
+    fun speakArabic(text: String, @Suppress("UNUSED_PARAMETER") ignoredUserGender: UserGender) {
+        speakArabic(text)
+    }
+
+    fun speakArabicFromOffset(fullText: String, charOffset: Int) {
+        val clean = cleanForSpeech(fullText)
+        if (clean.isEmpty()) return
+        stopAudioStream()
+        activeSpokenFullText = clean
+        _spokenText.value = clean
+        _isSpeechPaused.value = false
+        val safeOffset = findWordStartAtOrBefore(clean, charOffset.coerceIn(0, clean.length))
+        resumeOffsetIndex = safeOffset
+        lastReportedStartIndex = safeOffset
+        if (!ttsReady) return
+        speakChunkFrom(safeOffset)
+    }
+
     fun pauseSpeaking() {
         if (!_isSpeaking.value) return
         _isSpeechPaused.value = true
@@ -267,6 +479,7 @@ class SoundEngine(context: Context) {
             tts?.stop()
         } catch (_: Exception) {
         }
+        abandonFocus()
     }
 
     fun resumeSpeaking() {
@@ -283,6 +496,11 @@ class SoundEngine(context: Context) {
             stopSpeaking()
             return
         }
+        requestFocus(
+            usage = AudioAttributes.USAGE_MEDIA,
+            contentType = AudioAttributes.CONTENT_TYPE_SPEECH,
+            focusGain = AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+        )
         val actualOffset = activeSpokenFullText.length - slice.length
         resumeOffsetIndex = actualOffset
         receivedRangeCallback = false
@@ -290,16 +508,20 @@ class SoundEngine(context: Context) {
         activeUtteranceId = uttId
 
         try {
-            tts?.setSpeechRate(_speechRate.value)
-            val params = Bundle().apply {
-                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.96f)
+            val engine = tts
+            if (engine != null) {
+                applyVoicePreferences(engine)
+                val params = Bundle().apply {
+                    putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.96f)
+                }
+                _isSpeaking.value = true
+                engine.speak(slice, TextToSpeech.QUEUE_FLUSH, params, uttId)
+                startTtsWordFallbackJob(slice, actualOffset, uttId)
             }
-            _isSpeaking.value = true
-            tts?.speak(slice, TextToSpeech.QUEUE_FLUSH, params, uttId)
-            startTtsWordFallbackJob(slice, actualOffset, uttId)
         } catch (e: Exception) {
             Log.w(TAG, "TTS speak error", e)
             _isSpeaking.value = false
+            abandonFocus()
         }
     }
 
@@ -325,6 +547,7 @@ class SoundEngine(context: Context) {
         ttsFallbackJob?.cancel()
         ttsFallbackJob = null
         activeUtteranceId = ""
+        wasTtsPausedByFocusLoss = false
         try {
             tts?.stop()
         } catch (_: Exception) {
@@ -334,6 +557,9 @@ class SoundEngine(context: Context) {
         _spokenRange.value = null
         resumeOffsetIndex = 0
         lastReportedStartIndex = 0
+        if (!_isAudioStreaming.value && !_isRecording.value) {
+            abandonFocus()
+        }
     }
 
     private fun cleanForSpeech(raw: String): String =
@@ -356,7 +582,6 @@ class SoundEngine(context: Context) {
             ?.map { it.name.removeSuffix(".mp3") }
             ?.toMutableSet()
             ?: mutableSetOf()
-        // Default Adhan (makkah) is always available offline via R.raw.adhan_default
         ids.add("makkah")
         _downloadedAdhanIds.value = ids
     }
@@ -460,6 +685,12 @@ class SoundEngine(context: Context) {
         onErrorFallback: () -> Unit = {}
     ) {
         stopAudioStream()
+        stopSpeaking()
+        requestFocus(
+            usage = AudioAttributes.USAGE_ALARM,
+            contentType = AudioAttributes.CONTENT_TYPE_SONIFICATION,
+            focusGain = AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+        )
         val token = System.currentTimeMillis()
         activePlaylistToken = token
         _audioProgress.value = 0f
@@ -488,12 +719,14 @@ class SoundEngine(context: Context) {
                     if (activePlaylistToken == token) {
                         _isAudioStreaming.value = false
                         _audioProgress.value = 1f
+                        abandonFocus()
                         onComplete()
                     }
                 }
                 setOnErrorListener { _, _, _ ->
                     if (activePlaylistToken == token) {
                         _isAudioStreaming.value = false
+                        abandonFocus()
                         onErrorFallback()
                     }
                     true
@@ -504,6 +737,7 @@ class SoundEngine(context: Context) {
         } catch (e: Exception) {
             Log.w(TAG, "Bundled Adhan raw playback failed", e)
             _isAudioStreaming.value = false
+            abandonFocus()
             onErrorFallback()
         }
     }
@@ -551,10 +785,16 @@ class SoundEngine(context: Context) {
         onErrorFallback: (Int) -> Unit = {}
     ) {
         stopAudioStream()
+        stopSpeaking()
         if (startIndex !in urls.indices) {
             onQueueFinished()
             return
         }
+        requestFocus(
+            usage = AudioAttributes.USAGE_MEDIA,
+            contentType = AudioAttributes.CONTENT_TYPE_SPEECH,
+            focusGain = AudioManager.AUDIOFOCUS_GAIN
+        )
         val resolved = urls.map { resolvePlayableSource(it) }
         val token = System.currentTimeMillis()
         activePlaylistToken = token
@@ -583,6 +823,7 @@ class SoundEngine(context: Context) {
         if (activePlaylistToken != token || index !in urls.indices) {
             _isAudioStreaming.value = false
             _audioProgress.value = 0f
+            abandonFocus()
             onQueueFinished()
             return
         }
@@ -659,6 +900,7 @@ class SoundEngine(context: Context) {
                     nextPreparedUrl = null
                     _isAudioStreaming.value = false
                     _audioProgress.value = 1f
+                    abandonFocus()
                     onQueueFinished()
                 }
             }
@@ -678,6 +920,7 @@ class SoundEngine(context: Context) {
             preloadedPlayer.setOnErrorListener { _, _, _ ->
                 if (activePlaylistToken == token) {
                     _isAudioStreaming.value = false
+                    abandonFocus()
                     onErrorFallback(index)
                 }
                 true
@@ -709,6 +952,7 @@ class SoundEngine(context: Context) {
                 setOnErrorListener { _, _, _ ->
                     if (activePlaylistToken == token) {
                         _isAudioStreaming.value = false
+                        abandonFocus()
                         onErrorFallback(index)
                     }
                     true
@@ -719,6 +963,7 @@ class SoundEngine(context: Context) {
         } catch (e: Exception) {
             Log.w(TAG, "Queue MediaPlayer failed for $currentUrl", e)
             _isAudioStreaming.value = false
+            abandonFocus()
             onErrorFallback(index)
         }
     }
@@ -731,11 +976,17 @@ class SoundEngine(context: Context) {
         onErrorFallback: () -> Unit = {}
     ) {
         stopAudioStream()
+        stopSpeaking()
         val resolved = resolvePlayableSource(url)
         if (resolved == BUNDLED_ADHAN_URI_SCHEME) {
             playBundledAdhanRaw(onPrepared, onComplete, onErrorFallback)
             return
         }
+        requestFocus(
+            usage = AudioAttributes.USAGE_MEDIA,
+            contentType = AudioAttributes.CONTENT_TYPE_SPEECH,
+            focusGain = AudioManager.AUDIOFOCUS_GAIN
+        )
         val token = System.currentTimeMillis()
         activePlaylistToken = token
         _audioProgress.value = 0f
@@ -762,12 +1013,14 @@ class SoundEngine(context: Context) {
                     if (activePlaylistToken == token) {
                         _isAudioStreaming.value = false
                         _audioProgress.value = 1f
+                        abandonFocus()
                         onComplete()
                     }
                 }
                 setOnErrorListener { _, _, _ ->
                     if (activePlaylistToken == token) {
                         _isAudioStreaming.value = false
+                        abandonFocus()
                         onErrorFallback()
                     }
                     true
@@ -778,12 +1031,14 @@ class SoundEngine(context: Context) {
         } catch (e: Exception) {
             Log.w(TAG, "MediaPlayer failed for $resolved", e)
             _isAudioStreaming.value = false
+            abandonFocus()
             onErrorFallback()
         }
     }
 
-    fun pauseAudioStream() {
+    fun pauseAudioStream(byFocusLoss: Boolean = false) {
         try {
+            if (!byFocusLoss) wasStreamPausedByFocusLoss = false
             if (mediaPlayer?.isPlaying == true) {
                 mediaPlayer?.pause()
                 _isAudioStreaming.value = false
@@ -796,6 +1051,11 @@ class SoundEngine(context: Context) {
         try {
             val mp = mediaPlayer ?: return
             if (!mp.isPlaying) {
+                requestFocus(
+                    usage = AudioAttributes.USAGE_MEDIA,
+                    contentType = AudioAttributes.CONTENT_TYPE_SPEECH,
+                    focusGain = AudioManager.AUDIOFOCUS_GAIN
+                )
                 mp.start()
                 _isAudioStreaming.value = true
             }
@@ -805,6 +1065,7 @@ class SoundEngine(context: Context) {
 
     fun stopAudioStream() {
         activePlaylistToken = 0L
+        wasStreamPausedByFocusLoss = false
         progressJob?.cancel()
         progressJob = null
         try { mediaPlayer?.setNextMediaPlayer(null) } catch (_: Exception) {}
@@ -816,12 +1077,20 @@ class SoundEngine(context: Context) {
         nextPreparedUrl = null
         _isAudioStreaming.value = false
         _audioProgress.value = 0f
+        if (!_isSpeaking.value && !_isRecording.value) {
+            abandonFocus()
+        }
     }
 
     fun startVoiceRecording(): Boolean {
         stopAudioStream()
         stopSpeaking()
         stopVoiceRecording(discard = true)
+        requestFocus(
+            usage = AudioAttributes.USAGE_MEDIA,
+            contentType = AudioAttributes.CONTENT_TYPE_SPEECH,
+            focusGain = AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+        )
         return try {
             if (recordedAudioFile.exists()) recordedAudioFile.delete()
             val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -877,6 +1146,7 @@ class SoundEngine(context: Context) {
             }
             try { rec.release() } catch (_: Exception) {}
         }
+        abandonFocus()
         if (discard) {
             if (recordedAudioFile.exists()) recordedAudioFile.delete()
             _hasRecordedAudio.value = false
@@ -908,17 +1178,100 @@ class SoundEngine(context: Context) {
         }
         stopAudioStream()
         stopSpeaking()
+        abandonFocus()
     }
 
     fun release() {
         stopVoiceRecording(discard = true)
         stopAudioStream()
         stopSpeaking()
+        abandonFocus()
         try { tts?.shutdown() } catch (_: Exception) {}
     }
 
     companion object {
         const val BUNDLED_ADHAN_URI_SCHEME = "raw://adhan_default"
+
+        private val MALE_VOICE_KEYWORDS = listOf(
+            "male", "m0", "wavenet-b", "wavenet-c", "standard-b", "standard-c",
+            "neural2-b", "neural2-c", "x-arc", "x-ard", "x-are", "x-arm",
+            "tariq", "majed", "omar", "ahmed", "hamed", "basel", "naayf", "shakir"
+        )
+        private val FEMALE_VOICE_KEYWORDS = listOf(
+            "female", "f0", "wavenet-a", "wavenet-d", "standard-a", "standard-d",
+            "neural2-a", "neural2-d", "x-ara", "x-arb", "x-arz",
+            "salma", "laila", "layla", "fatima", "hoda", "zariyah", "amina", "amira", "rana"
+        )
+
+        fun classifyVoiceNameGender(voiceName: String): VoiceGenderMode? {
+            val lower = voiceName.lowercase(Locale.US)
+            val isFemale = FEMALE_VOICE_KEYWORDS.any { it in lower } && "male" !in lower.replace("female", "")
+            if (isFemale) return VoiceGenderMode.FEMALE
+            val isMale = MALE_VOICE_KEYWORDS.any { it in lower }
+            if (isMale) return VoiceGenderMode.MALE
+            return null
+        }
+
+        private fun classifyVoiceGender(voice: Voice): VoiceGenderMode? {
+            val byName = classifyVoiceNameGender(voice.name)
+            if (byName != null) return byName
+            val featStr = voice.features?.joinToString(" ").orEmpty().lowercase(Locale.US)
+            return when {
+                "female" in featStr -> VoiceGenderMode.FEMALE
+                "male" in featStr -> VoiceGenderMode.MALE
+                else -> null
+            }
+        }
+
+        fun evaluateAvailabilityMessage(
+            mode: VoiceGenderMode,
+            total: Int,
+            maleCount: Int,
+            femaleCount: Int,
+            matched: Boolean,
+            ttsReady: Boolean
+        ): String {
+            if (!ttsReady) {
+                return "محرك النطق العربي غير جاهز حالياً على هذا الجهاز."
+            }
+            if (total == 0) {
+                return "لم يوفّر نظام Android حزم أصوات عربية مثبتة حالياً؛ يمكنك تنزيل الأصوات العربية من إعدادات النطق في الجهاز."
+            }
+            if (matched) {
+                return "تم تفعيل ${mode.labelAr} باستخدام صوت عربي متوافق مثبّت على جهازك."
+            }
+            return if (mode == VoiceGenderMode.FEMALE) {
+                "جهازك يوفّر حالياً $total صوتاً عربياً لكنه لا يتضمن صوتاً نسائياً مخصصاً ($femaleCount صوت نسائي). يستخدم التطبيق تعديل الطبقة مؤقتاً — يمكنك تنزيل صوت نسائي عربي من إعدادات TTS بالنظام."
+            } else {
+                "جهازك يوفّر حالياً $total صوتاً عربياً لكنه لا يتضمن صوتاً رجولياً مخصصاً ($maleCount صوت رجولي). يستخدم التطبيق تعديل الطبقة مؤقتاً — يمكنك تنزيل صوت رجولي عربي من إعدادات TTS بالنظام."
+            }
+        }
+
+        fun splitIntoPresentationSegments(text: String): List<String> {
+            val clean = text.replace(Regex("[*_#`]"), " ")
+                .replace(Regex("[ \\t]+"), " ")
+                .trim()
+            if (clean.isEmpty()) return emptyList()
+            val rawParts = clean.split(Regex("(?<=[.؟!؛\\n])\\s+|\\n+"))
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            if (rawParts.size <= 1) return rawParts.ifEmpty { listOf(clean) }
+
+            val merged = mutableListOf<String>()
+            var buffer = StringBuilder()
+            for (part in rawParts) {
+                if (buffer.isEmpty()) {
+                    buffer.append(part)
+                } else if (buffer.length < 36 && buffer.length + part.length < 130) {
+                    buffer.append(' ').append(part)
+                } else {
+                    merged.add(buffer.toString())
+                    buffer = StringBuilder(part)
+                }
+            }
+            if (buffer.isNotEmpty()) merged.add(buffer.toString())
+            return merged
+        }
 
         fun isValidMp3File(file: File): Boolean {
             if (!file.exists() || file.length() < 2048L) return false
@@ -940,10 +1293,6 @@ class SoundEngine(context: Context) {
             }
         }
 
-        /**
-         * Returns number of words currently visible in word-by-word mode so unspoken future words
-         * are NEVER rendered prematurely.
-         */
         fun computeVisibleWordCount(
             totalWords: Int,
             progress: Float,
@@ -955,10 +1304,6 @@ class SoundEngine(context: Context) {
             return ((clamped * totalWords).toInt() + 1).coerceIn(1, totalWords)
         }
 
-        /**
-         * Progressive speech-synchronized text reveal for "استماع" mode so future words
-         * are NOT shown prematurely while listening, whereas "قراءة" reveals the entire text immediately.
-         */
         fun computeSyncedRevealText(
             fullText: String,
             activeSpokenText: String,
@@ -981,10 +1326,6 @@ class SoundEngine(context: Context) {
             return cleanFull.substring(0, endIdx)
         }
 
-        /**
-         * Returns the live Adhan phrase synchronized to audio progress [0f..1f], always starting
-         * prominently with «اللَّهُ أَكْبَرُ، اللَّهُ أَكْبَرُ».
-         */
         fun computeAdhanPhraseForProgress(fraction: Float, isFajr: Boolean = false): String {
             val p = fraction.coerceIn(0f, 1f)
             return when {
@@ -999,3 +1340,4 @@ class SoundEngine(context: Context) {
         }
     }
 }
+

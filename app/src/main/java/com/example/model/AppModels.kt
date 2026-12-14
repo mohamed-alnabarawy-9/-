@@ -13,6 +13,16 @@ enum class UserGender(val labelAr: String) {
     }
 }
 
+enum class VoiceGenderMode(val labelAr: String, val descriptionAr: String) {
+    MALE("صوت رجولي", "نبرة رجولية وقورة للقراءة والشرح الصوتي"),
+    FEMALE("صوت نسائي", "نبرة نسائية هادئة وواضحة للقراءة والشرح الصوتي");
+
+    companion object {
+        fun fromRaw(raw: String?): VoiceGenderMode =
+            entries.firstOrNull { it.name == raw } ?: MALE
+    }
+}
+
 enum class SavedCategory(val labelAr: String) {
     QURAN("القرآن الكريم"),
     DUA("الأدعية"),

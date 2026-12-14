@@ -3,9 +3,15 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -38,10 +44,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -87,12 +105,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.ConnectivityState
+import com.example.core.NetworkStatus
 import com.example.data.IslamicStaticCatalog
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.CreamParchment
 import com.example.ui.theme.DeepBronzeGold
 import com.example.ui.theme.EmeraldBannerBg
+import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldCardElevated
 import com.example.ui.theme.EmeraldDarkText
 import com.example.ui.theme.EmeraldDeep
@@ -100,8 +121,11 @@ import com.example.ui.theme.EmeraldSurface
 import com.example.ui.theme.EmeraldVelvet
 import com.example.ui.theme.GoldHighlight
 import com.example.ui.theme.IvoryText
+import com.example.ui.theme.MutedSandText
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.SoftChampagne
+import kotlin.math.abs
+import kotlin.math.sin
 
 @Composable
 fun NatureBackdrop(
@@ -1020,6 +1044,573 @@ private fun IllustrationThumbnailBox(
     }
 }
 
+data class ArabicReadingSection(
+    val heading: String,
+    val bodyLines: List<String>,
+    val isEvidence: Boolean = false,
+    val isPractical: Boolean = false
+)
+
+fun parseArabicReadingSections(rawText: String): List<ArabicReadingSection> {
+    val normalized = rawText
+        .replace(Regex("[*_#`]"), "")
+        .replace("\r\n", "\n")
+        .trim()
+    if (normalized.isEmpty()) return emptyList()
+
+    val knownPrefixes = listOf(
+        "📌 الخلاصة:", "الخلاصة:", "ملخص الإجابة:", "الملخص:",
+        "📖 الدليل الشرعي:", "الدليل الشرعي:", "الدليل:", "الأدلة:",
+        "💡 مثال عملي:", "مثال عملي:", "مثال:",
+        "✅ الخطوات العملية:", "الخطوات العملية:", "خطوات عملية:",
+        "❓ للتوضيح أكثر:", "للتوضيح أكثر:"
+    )
+
+    val rawLines = normalized.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    val sections = mutableListOf<ArabicReadingSection>()
+    var currentHeading = ""
+    val currentBody = mutableListOf<String>()
+
+    fun flushCurrent() {
+        if (currentHeading.isNotEmpty() || currentBody.isNotEmpty()) {
+            val h = currentHeading
+            val isEv = "الدليل" in h || "الأدلة" in h || currentBody.any { "﴿" in it || "«" in it }
+            val isPr = "مثال" in h || "الخطوات" in h || "عمل" in h
+            sections.add(
+                ArabicReadingSection(
+                    heading = h,
+                    bodyLines = currentBody.toList(),
+                    isEvidence = isEv,
+                    isPractical = isPr
+                )
+            )
+            currentHeading = ""
+            currentBody.clear()
+        }
+    }
+
+    for (line in rawLines) {
+        val matchedPrefix = knownPrefixes.firstOrNull { line.startsWith(it) }
+        if (matchedPrefix != null) {
+            flushCurrent()
+            currentHeading = matchedPrefix.removeSuffix(":").trim()
+            val remainder = line.removePrefix(matchedPrefix).trim()
+            if (remainder.isNotEmpty()) currentBody.add(remainder)
+        } else if (line.endsWith(":") && line.length in 4..46 && !line.contains("﴿")) {
+            flushCurrent()
+            currentHeading = line.removeSuffix(":").trim()
+        } else {
+            val idxColon = line.indexOf(':')
+            if (idxColon in 3..34 && !line.startsWith("•") && !line.startsWith("-") &&
+                knownPrefixes.any { it.startsWith(line.substring(0, idxColon)) }
+            ) {
+                flushCurrent()
+                currentHeading = line.substring(0, idxColon).trim()
+                val tail = line.substring(idxColon + 1).trim()
+                if (tail.isNotEmpty()) currentBody.add(tail)
+            } else {
+                currentBody.add(line)
+            }
+        }
+    }
+    flushCurrent()
+
+    // If AI returned one long unsplit paragraph, split cleanly into 2-sentence readable chunks
+    if (sections.size == 1 && sections.first().bodyLines.size == 1 && sections.first().bodyLines.first().length > 260) {
+        val single = sections.first()
+        val sentences = single.bodyLines.first()
+            .split(Regex("(?<=[.؟!])\\s+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (sentences.size > 2) {
+            val grouped = sentences.chunked(2).map { it.joinToString(" ") }
+            return listOf(single.copy(bodyLines = grouped))
+        }
+    }
+    return sections
+}
+
+@Composable
+fun ConnectivityNoticeBanner(
+    networkStatus: NetworkStatus,
+    modifier: Modifier = Modifier
+) {
+    if (networkStatus.state == ConnectivityState.ONLINE) return
+    val isOffline = networkStatus.state == ConnectivityState.OFFLINE
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isOffline) EmeraldCardElevated.copy(alpha = 0.96f) else EmeraldDeep.copy(alpha = 0.94f),
+        border = BorderStroke(1.2.dp, if (isOffline) BrightGold else RoyalGold.copy(alpha = 0.7f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = if (isOffline) Icons.Filled.WifiOff else Icons.Filled.GraphicEq,
+                contentDescription = null,
+                tint = BrightGold,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = if (isOffline) {
+                    "أنت الآن دون اتصال بالإنترنت — المصحف الكامل (١١٤ سورة) والمواقيت والأذكار والأحاديث ودروس الصلاة متاحة بالكامل."
+                } else {
+                    "متصل عبر ${networkStatus.transportLabelAr} — جارٍ التحقق من استقرار الاتصال بالخدمات السحابية."
+                },
+                color = SoftChampagne,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+fun StructuredArabicReadingView(
+    fullText: String,
+    textColor: Color = IvoryText,
+    accentColor: Color = BrightGold,
+    collapsibleThresholdChars: Int = 560,
+    modifier: Modifier = Modifier
+) {
+    val sections = remember(fullText) { parseArabicReadingSections(fullText) }
+    val isDarkCardText = textColor != IvoryText && textColor != SoftChampagne
+    var expandedAll by remember(fullText) { mutableStateOf(false) }
+
+    val needsDisclosure = fullText.length > collapsibleThresholdChars && sections.size > 2
+    val visibleSections = if (needsDisclosure && !expandedAll) sections.take(2) else sections
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        visibleSections.forEach { sec ->
+            val containerBg = when {
+                isDarkCardText && sec.isEvidence -> RoyalGold.copy(alpha = 0.14f)
+                isDarkCardText -> Color.Transparent
+                sec.isEvidence -> EmeraldDeep.copy(alpha = 0.76f)
+                sec.isPractical -> EmeraldVelvet.copy(alpha = 0.85f)
+                else -> EmeraldCardElevated.copy(alpha = 0.65f)
+            }
+            val borderStroke = when {
+                sec.isEvidence -> BorderStroke(1.dp, BrightGold.copy(alpha = 0.65f))
+                sec.isPractical -> BorderStroke(1.dp, EmeraldBright.copy(alpha = 0.55f))
+                isDarkCardText -> null
+                else -> BorderStroke(0.8.dp, RoyalGold.copy(alpha = 0.45f))
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = containerBg,
+                border = borderStroke,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(if (isDarkCardText && !sec.isEvidence) 4.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (sec.heading.isNotBlank()) {
+                        Text(
+                            text = sec.heading,
+                            color = if (isDarkCardText) EmeraldDarkText else if (sec.isPractical) EmeraldBright else accentColor,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                    }
+                    sec.bodyLines.forEach { line ->
+                        val hasSacredQuote = "﴿" in line || "«" in line
+                        Text(
+                            text = line,
+                            fontFamily = if (hasSacredQuote) AmiriFontFamily else null,
+                            color = textColor,
+                            fontSize = if (hasSacredQuote) 17.sp else 15.5.sp,
+                            lineHeight = if (hasSacredQuote) 29.sp else 25.5.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        if (needsDisclosure) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (isDarkCardText) EmeraldDeep else EmeraldCardElevated,
+                border = BorderStroke(1.dp, RoyalGold),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expandedAll = !expandedAll }
+                    .testTag("reading_disclosure_toggle")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (expandedAll) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = BrightGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (expandedAll) {
+                            "طيّ التفاصيل الإضافية"
+                        } else {
+                            "عرض بقية الشرح والأمثلة والخطوات (${sections.size - 2})"
+                        },
+                        color = BrightGold,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+private data class SegmentSlice(
+    val text: String,
+    val startOffset: Int,
+    val endOffset: Int
+)
+
+@Composable
+private fun VoiceEqualizerBars(
+    isActive: Boolean,
+    barColor: Color = BrightGold,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "ttsEq")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * kotlin.math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+        label = "eqPhase"
+    )
+    Canvas(modifier = modifier.size(width = 44.dp, height = 22.dp)) {
+        val count = 7
+        val step = size.width / count
+        for (i in 0 until count) {
+            val amp = if (isActive) {
+                0.28f + 0.68f * abs(sin(phase + i * 0.85)).toFloat()
+            } else {
+                0.24f
+            }
+            val barH = size.height * amp
+            val top = (size.height - barH) / 2f
+            drawLine(
+                color = if (isActive) barColor else barColor.copy(alpha = 0.45f),
+                start = Offset(i * step + step * 0.5f, top),
+                end = Offset(i * step + step * 0.5f, top + barH),
+                strokeWidth = 2.6.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AudioPresentationStage(
+    fullText: String,
+    soundEngine: com.example.data.SoundEngine,
+    onStartOrReplay: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isSpeaking by soundEngine.isSpeaking.collectAsStateWithLifecycle()
+    val isSpeechPaused by soundEngine.isSpeechPaused.collectAsStateWithLifecycle()
+    val spokenText by soundEngine.spokenText.collectAsStateWithLifecycle()
+    val spokenRange by soundEngine.spokenRange.collectAsStateWithLifecycle()
+    val speechRate by soundEngine.speechRate.collectAsStateWithLifecycle()
+    val voiceMode by soundEngine.voiceGenderMode.collectAsStateWithLifecycle()
+    val voiceReport by soundEngine.voiceAvailability.collectAsStateWithLifecycle()
+
+    val cleanTarget = remember(fullText) {
+        fullText.replace(Regex("[*_#`]"), " ").replace(Regex("\\s+"), " ").trim()
+    }
+
+    val segments = remember(cleanTarget) {
+        val parts = com.example.data.SoundEngine.splitIntoPresentationSegments(cleanTarget)
+        val built = mutableListOf<SegmentSlice>()
+        var cursor = 0
+        for (seg in parts) {
+            val idx = cleanTarget.indexOf(seg, startIndex = cursor).takeIf { it >= 0 } ?: cursor
+            val end = (idx + seg.length).coerceAtMost(cleanTarget.length)
+            built.add(SegmentSlice(seg, idx, end))
+            cursor = end
+        }
+        if (built.isEmpty() && cleanTarget.isNotEmpty()) {
+            built.add(SegmentSlice(cleanTarget, 0, cleanTarget.length))
+        }
+        built
+    }
+
+    val isThisTextActive = (isSpeaking || isSpeechPaused) && spokenText == cleanTarget && cleanTarget.isNotEmpty()
+    val activeIdx = remember(segments, spokenRange, isThisTextActive) {
+        val r = if (isThisTextActive) spokenRange else null
+        if (r == null) 0
+        else segments.indexOfFirst { r.first >= it.startOffset && r.first < it.endOffset }
+            .takeIf { it >= 0 }
+            ?: segments.indexOfLast { r.first >= it.startOffset }.coerceAtLeast(0)
+    }
+    val currentSeg = segments.getOrNull(activeIdx)
+    var showFullTranscript by remember(cleanTarget) { mutableStateOf(false) }
+
+    val highlightedSegment = remember(currentSeg, spokenRange, isThisTextActive) {
+        if (currentSeg == null) buildAnnotatedString { }
+        else buildAnnotatedString {
+            append(currentSeg.text)
+            val r = if (isThisTextActive) spokenRange else null
+            if (r != null && !r.isEmpty()) {
+                val localStart = (r.first - currentSeg.startOffset).coerceIn(0, currentSeg.text.length)
+                val localEnd = ((r.last + 1) - currentSeg.startOffset).coerceIn(localStart, currentSeg.text.length)
+                if (localEnd > localStart) {
+                    addStyle(
+                        style = SpanStyle(
+                            background = RoyalGold.copy(alpha = 0.36f),
+                            color = GoldHighlight,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        start = localStart,
+                        end = localEnd
+                    )
+                }
+            }
+        }
+    }
+
+    RoyalCard(
+        modifier = modifier,
+        borderColor = BrightGold,
+        containerColor = EmeraldDeep.copy(alpha = 0.96f),
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        // Stage Header: animated equalizer + honest voice label
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VoiceEqualizerBars(isActive = isThisTextActive && isSpeaking)
+                Column {
+                    Text(
+                        text = when {
+                            isThisTextActive && isSpeaking -> "عرض صوتي نشط"
+                            isThisTextActive && isSpeechPaused -> "متوقف مؤقتاً"
+                            else -> "جاهز للاستماع"
+                        },
+                        color = BrightGold,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = buildString {
+                            append(voiceMode.labelAr)
+                            if (voiceReport.isUsingPitchAdjustmentFallback) append(" (تعديل طبقة)")
+                        },
+                        color = SoftChampagne,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            if (segments.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = EmeraldCardElevated,
+                    border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.7f))
+                ) {
+                    Text(
+                        text = "شريحة ${activeIdx + 1} / ${segments.size}",
+                        color = BrightGold,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Focal Stage Card displaying the current spoken slide cleanly
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = EmeraldVelvet.copy(alpha = 0.95f),
+            border = BorderStroke(1.3.dp, RoyalGold.copy(alpha = 0.85f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = highlightedSegment,
+                fontFamily = AmiriFontFamily,
+                color = IvoryText,
+                fontSize = 18.sp,
+                lineHeight = 31.sp,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.padding(14.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Playback & Segment Navigation Controls (min 48dp touch targets)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = {
+                    val prev = segments.getOrNull((activeIdx - 1).coerceAtLeast(0))
+                    if (prev != null) soundEngine.speakArabicFromOffset(cleanTarget, prev.startOffset)
+                },
+                enabled = activeIdx > 0 && segments.size > 1,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(EmeraldCardElevated)
+                    .border(1.dp, RoyalGold.copy(alpha = 0.8f), CircleShape)
+                    .testTag("listen_prev_segment")
+            ) {
+                Icon(Icons.Filled.SkipNext, contentDescription = "الشريحة السابقة", tint = BrightGold)
+            }
+
+            Royal3DButton(
+                text = when {
+                    isThisTextActive && isSpeaking -> "إيقاف مؤقت"
+                    isThisTextActive && isSpeechPaused -> "استئناف"
+                    else -> "تشغيل العرض"
+                },
+                icon = when {
+                    isThisTextActive && isSpeaking -> Icons.Filled.Pause
+                    isThisTextActive && isSpeechPaused -> Icons.Filled.PlayArrow
+                    else -> Icons.Filled.Replay
+                },
+                goldPrimary = true,
+                testTag = "listen_play_pause_button",
+                onClick = {
+                    when {
+                        isThisTextActive && isSpeaking -> soundEngine.pauseSpeaking()
+                        isThisTextActive && isSpeechPaused -> soundEngine.resumeSpeaking()
+                        else -> onStartOrReplay()
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            )
+
+            IconButton(
+                onClick = {
+                    val next = segments.getOrNull((activeIdx + 1).coerceAtMost(segments.lastIndex))
+                    if (next != null) soundEngine.speakArabicFromOffset(cleanTarget, next.startOffset)
+                },
+                enabled = activeIdx < segments.lastIndex && segments.size > 1,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(EmeraldCardElevated)
+                    .border(1.dp, RoyalGold.copy(alpha = 0.8f), CircleShape)
+                    .testTag("listen_next_segment")
+            ) {
+                Icon(Icons.Filled.SkipPrevious, contentDescription = "الشريحة التالية", tint = BrightGold)
+            }
+
+            if (isThisTextActive) {
+                IconButton(
+                    onClick = { soundEngine.stopSpeaking() },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF4A191D))
+                        .border(1.dp, BrightGold.copy(alpha = 0.6f), CircleShape)
+                        .testTag("listen_stop_button")
+                ) {
+                    Icon(Icons.Filled.Stop, contentDescription = "إيقاف القراءة", tint = IvoryText)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Speed & Full-Script Disclosure Chips
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(0.8f to "بطيء 0.8x", 0.95f to "طبيعي 1x", 1.2f to "سريع 1.2x").forEach { (rate, label) ->
+                val active = kotlin.math.abs(speechRate - rate) < 0.08f
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (active) RoyalGold else EmeraldCardElevated,
+                    border = BorderStroke(1.dp, RoyalGold),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clickable { soundEngine.setSpeechRate(rate) }
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                        Text(
+                            text = label,
+                            color = if (active) EmeraldDarkText else SoftChampagne,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+            if (segments.size > 1) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = EmeraldCardElevated,
+                    border = BorderStroke(1.dp, DeepBronzeGold),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clickable { showFullTranscript = !showFullTranscript }
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                        Text(
+                            text = if (showFullTranscript) "إخفاء الشرائح" else "كل الشرائح (${segments.size})",
+                            color = BrightGold,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        if (showFullTranscript && segments.size > 1) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                segments.forEachIndexed { idx, seg ->
+                    val current = idx == activeIdx
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (current) RoyalGold.copy(alpha = 0.2f) else EmeraldCardElevated.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, if (current) BrightGold else DeepBronzeGold.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { soundEngine.speakArabicFromOffset(cleanTarget, seg.startOffset) }
+                    ) {
+                        Text(
+                            text = "${idx + 1}. ${seg.text}",
+                            color = if (current) BrightGold else SoftChampagne,
+                            fontSize = 13.sp,
+                            lineHeight = 21.sp,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SynchronizedSpeechCard(
@@ -1036,6 +1627,7 @@ fun SynchronizedSpeechCard(
     val speechRate by soundEngine.speechRate.collectAsStateWithLifecycle()
     val voices by soundEngine.availableArabicVoices.collectAsStateWithLifecycle()
     val selectedVoice by soundEngine.selectedVoiceName.collectAsStateWithLifecycle()
+    val voiceMode by soundEngine.voiceGenderMode.collectAsStateWithLifecycle()
 
     val cleanTarget = remember(textToSpeak) {
         textToSpeak.replace(Regex("[*_#`]"), " ").replace(Regex("\\s+"), " ").trim()
@@ -1066,13 +1658,35 @@ fun SynchronizedSpeechCard(
         containerColor = EmeraldCardElevated.copy(alpha = 0.94f),
         contentPadding = PaddingValues(14.dp)
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium.copy(
-                color = BrightGold,
-                fontWeight = FontWeight.Bold
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    color = BrightGold,
+                    fontWeight = FontWeight.Bold
+                ),
+                modifier = Modifier.weight(1f)
             )
-        )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                VoiceEqualizerBars(isActive = isThisTextActive && isSpeaking)
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = EmeraldDeep,
+                    border = BorderStroke(0.9.dp, RoyalGold.copy(alpha = 0.7f))
+                ) {
+                    Text(
+                        text = voiceMode.labelAr,
+                        color = SoftChampagne,
+                        fontSize = 10.5.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = annotated,
@@ -1211,7 +1825,8 @@ fun rememberVoiceInputLauncher(
 }
 
 /**
- * Single pre-response choice between «قراءة» (full text, zero audio) and «استماع» (spoken with live gradual reveal).
+ * Single pre-response choice between «قراءة» (calm structured text, zero audio)
+ * and «استماع» (presentation-style synced listening stage).
  */
 @Composable
 fun AiDeliveryModeSelector(
@@ -1230,22 +1845,41 @@ fun AiDeliveryModeSelector(
     ) {
         com.example.model.AiDeliveryMode.entries.forEach { mode ->
             val selected = mode == selectedMode
+            val isListen = mode == com.example.model.AiDeliveryMode.LISTEN
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = if (selected) RoyalGold else Color.Transparent,
                 modifier = Modifier
                     .weight(1f)
-                    .height(42.dp)
+                    .height(50.dp)
                     .clickable { onSelectMode(mode) }
                     .testTag("ai_mode_${mode.name.lowercase()}")
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = if (mode == com.example.model.AiDeliveryMode.LISTEN) "استماع 🔊" else "قراءة 📖",
-                        color = if (selected) EmeraldDarkText else SoftChampagne,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = if (isListen) Icons.Filled.RecordVoiceOver else Icons.AutoMirrored.Filled.MenuBook,
+                        contentDescription = null,
+                        tint = if (selected) EmeraldDarkText else BrightGold,
+                        modifier = Modifier.size(18.dp)
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Text(
+                            text = if (isListen) "استماع" else "قراءة",
+                            color = if (selected) EmeraldDarkText else SoftChampagne,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = if (isListen) "عرض صوتي تفاعلي" else "نص منسّق هادئ",
+                            color = if (selected) EmeraldDarkText.copy(alpha = 0.82f) else MutedSandText,
+                            fontSize = 10.sp
+                        )
+                    }
                 }
             }
         }
@@ -1254,8 +1888,8 @@ fun AiDeliveryModeSelector(
 
 /**
  * Renders AI output according to the active AiDeliveryMode:
- * - READ («قراءة»): shows the complete answer immediately and keeps audio completely silent.
- * - LISTEN («استماع»): starts TTS once per responseKey and reveals words progressively synced to speech.
+ * - READ («قراءة»): shows structured sections with calm formatting and keeps audio completely silent.
+ * - LISTEN («استماع»): starts TTS once per responseKey and displays AudioPresentationStage with active slide spotlight & navigation.
  */
 @Composable
 fun AiAdaptiveResponseView(
@@ -1269,8 +1903,6 @@ fun AiAdaptiveResponseView(
 ) {
     val isSpeaking by soundEngine.isSpeaking.collectAsStateWithLifecycle()
     val isSpeechPaused by soundEngine.isSpeechPaused.collectAsStateWithLifecycle()
-    val spokenText by soundEngine.spokenText.collectAsStateWithLifecycle()
-    val spokenRange by soundEngine.spokenRange.collectAsStateWithLifecycle()
 
     var startedKey by remember { mutableStateOf("") }
 
@@ -1290,64 +1922,23 @@ fun AiAdaptiveResponseView(
         }
     }
 
-    val isThisTextActive = (isSpeaking || isSpeechPaused) && spokenText == cleanTarget
-
-    val visibleText = if (mode == com.example.model.AiDeliveryMode.READ) {
-        fullText
-    } else {
-        com.example.data.SoundEngine.computeSyncedRevealText(
-            fullText = cleanTarget,
-            activeSpokenText = spokenText,
-            spokenRange = spokenRange,
-            isSpeaking = isSpeaking,
-            isSpeechPaused = isSpeechPaused,
-            hasStartedListening = startedKey == "$responseKey:$cleanTarget"
-        ).ifBlank {
-            if (!isSpeaking && !isSpeechPaused && startedKey == "$responseKey:$cleanTarget") cleanTarget else "جارٍ القراءة الصوتية المتزامنة..."
-        }
-    }
-
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = visibleText,
-            color = textColor,
-            fontSize = 15.sp,
-            lineHeight = 25.sp
+    if (mode == com.example.model.AiDeliveryMode.READ) {
+        StructuredArabicReadingView(
+            fullText = fullText,
+            textColor = textColor,
+            modifier = modifier
         )
-        if (mode == com.example.model.AiDeliveryMode.LISTEN && cleanTarget.isNotBlank()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Royal3DButton(
-                    text = when {
-                        isThisTextActive && isSpeaking -> "إيقاف مؤقت"
-                        isThisTextActive && isSpeechPaused -> "استئناف"
-                        else -> "إعادة الاستماع"
-                    },
-                    goldPrimary = true,
-                    onClick = {
-                        when {
-                            isThisTextActive && isSpeaking -> soundEngine.pauseSpeaking()
-                            isThisTextActive && isSpeechPaused -> soundEngine.resumeSpeaking()
-                            else -> {
-                                startedKey = "$responseKey:$cleanTarget"
-                                soundEngine.speakArabic(cleanTarget, gender)
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                if (isThisTextActive) {
-                    Royal3DButton(
-                        text = "إيقاف",
-                        goldPrimary = false,
-                        onClick = { soundEngine.stopSpeaking() },
-                        modifier = Modifier.weight(0.6f)
-                    )
-                }
-            }
-        }
+    } else if (cleanTarget.isNotBlank()) {
+        AudioPresentationStage(
+            fullText = fullText,
+            soundEngine = soundEngine,
+            onStartOrReplay = {
+                startedKey = "$responseKey:$cleanTarget"
+                soundEngine.speakArabic(cleanTarget, gender)
+            },
+            modifier = modifier
+        )
     }
 }
+
 

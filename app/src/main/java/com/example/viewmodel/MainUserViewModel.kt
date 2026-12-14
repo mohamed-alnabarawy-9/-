@@ -56,9 +56,6 @@ class MainUserViewModel(
 
     val profileState: StateFlow<DataUiState<UserProfile?>> = userRepository.observeProfile()
         .map<UserProfile?, DataUiState<UserProfile?>> { profile ->
-            if (profile != null) {
-                soundEngine.setGender(UserGender.fromRaw(profile.gender))
-            }
             DataUiState.Success(profile)
         }
         .catch { error ->
@@ -263,7 +260,6 @@ class MainUserViewModel(
                 ambientSoundEnabled = false,
                 onboardingCompleted = true
             )
-            soundEngine.setGender(gender)
 
             val res = userRepository.saveOrUpdateProfile(profile)
             if (res.isSuccess && contextForAlarms != null) {
@@ -285,7 +281,6 @@ class MainUserViewModel(
             val current = (profileState.value as? DataUiState.Success)?.data
                 ?: UserProfile(onboardingCompleted = true)
             val updated = transform(current).copy(id = "local_user", ambientSoundEnabled = false)
-            soundEngine.setGender(UserGender.fromRaw(updated.gender))
 
             val res = userRepository.saveOrUpdateProfile(updated)
             if (res.isSuccess && contextForAlarms != null) {

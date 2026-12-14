@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,10 +29,16 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,12 +59,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.NetworkStatus
 import com.example.data.IslamicStaticCatalog
 import com.example.data.SoundEngine
 import com.example.model.AiDeliveryMode
 import com.example.model.ObligatoryPrayerGuide
 import com.example.model.PrayerLessonGroup
 import com.example.model.PrayerLessonStep
+import com.example.model.SheikhChatMessage
 import com.example.model.UserGender
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
@@ -65,16 +75,23 @@ import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldCardElevated
 import com.example.ui.theme.EmeraldDeep
 import com.example.ui.theme.EmeraldSurface
+import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSandText
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.SoftChampagne
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LearnPrayerScreen(
     soundEngine: SoundEngine,
     gender: UserGender = UserGender.MALE,
+    prayerGuidanceMessages: List<SheikhChatMessage> = emptyList(),
+    isPrayerGuidanceStreaming: Boolean = false,
+    prayerGuidanceError: String? = null,
+    networkStatus: NetworkStatus? = null,
+    onAskPrayerGuidance: (question: String, prayerContext: String) -> Unit = { _, _ -> },
     onSaveLesson: (PrayerLessonStep) -> Unit,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit = {}
@@ -84,10 +101,20 @@ fun LearnPrayerScreen(
     var selectedPrayer by remember { mutableStateOf(ObligatoryPrayerGuide.FAJR) }
     var selectedGroup by remember { mutableStateOf(PrayerLessonGroup.ALL) }
     var deliveryMode by remember { mutableStateOf(AiDeliveryMode.READ) }
+    var guidanceInput by remember { mutableStateOf("") }
+    var guidanceVoiceNotice by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         onDispose { soundEngine.stopSpeaking() }
     }
+
+    val startGuidanceVoice = rememberVoiceInputLauncher(
+        onResult = { spoken ->
+            guidanceVoiceNotice = null
+            guidanceInput = spoken
+        },
+        onUnavailable = { msg -> guidanceVoiceNotice = msg }
+    )
 
     val prayerSteps = remember(selectedPrayer) {
         IslamicStaticCatalog.getPrayerStepsFor(selectedPrayer)
@@ -537,6 +564,195 @@ fun LearnPrayerScreen(
                         onClick = { onSaveLesson(currentStep) },
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+
+                // Contextual AI Situational Prayer Helper
+                item {
+                    val prayerCtx = if (primaryTab == 0) {
+                        "${selectedPrayer.nameAr} — ${currentStep.titleAr}"
+                    } else {
+                        currentStep.titleAr
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (networkStatus != null) {
+                            ConnectivityNoticeBanner(networkStatus = networkStatus)
+                        }
+                        RoyalCard(
+                            borderColor = BrightGold,
+                            containerColor = EmeraldCardElevated.copy(alpha = 0.95f)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, tint = BrightGold, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "اسأل عن موقف عملي في الصلاة",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        color = BrightGold,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "اكتب سؤالك بالفصحى أو بالعامية المصرية عن أي موقف أثناء الوضوء أو الصلاة:",
+                                color = SoftChampagne,
+                                fontSize = 12.5.sp
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "نسيت ركعة أعمل إيه؟",
+                                    "الشك في الوضوء",
+                                    "صلاة المريض والمسافر",
+                                    "قضاء الصلوات الفائتة",
+                                    "أخشع إزاي في الصلاة؟"
+                                ).forEach { chip ->
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = EmeraldDeep,
+                                        border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.78f)),
+                                        modifier = Modifier.clickable(enabled = !isPrayerGuidanceStreaming) {
+                                            guidanceInput = chip
+                                            onAskPrayerGuidance(chip, prayerCtx)
+                                        }
+                                    ) {
+                                        Text(
+                                            text = chip,
+                                            color = BrightGold,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = guidanceInput,
+                                onValueChange = { guidanceInput = it },
+                                placeholder = { Text("مثلاً: سهوت في الركعة الثالثة أو سرحت في التشهد...", color = MutedSandText) },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = startGuidanceVoice,
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Mic, contentDescription = "إدخال صوتي", tint = BrightGold)
+                                    }
+                                },
+                                minLines = 2,
+                                maxLines = 3,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("learn_prayer_ai_input"),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = BrightGold,
+                                    unfocusedBorderColor = DeepBronzeGold,
+                                    focusedTextColor = IvoryText,
+                                    unfocusedTextColor = IvoryText
+                                )
+                            )
+                            if (guidanceVoiceNotice != null) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(guidanceVoiceNotice.orEmpty(), color = SoftChampagne, fontSize = 11.5.sp)
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            AiDeliveryModeSelector(
+                                selectedMode = deliveryMode,
+                                onSelectMode = { deliveryMode = it }
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            if (isPrayerGuidanceStreaming) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text("جارٍ إعداد الإرشاد الفقهي الموثق...", color = BrightGold, fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                Royal3DButton(
+                                    text = "إرشاد فوري لهذا الموقف",
+                                    icon = Icons.Filled.RecordVoiceOver,
+                                    goldPrimary = true,
+                                    testTag = "learn_prayer_ai_send",
+                                    onClick = {
+                                        val q = guidanceInput.trim()
+                                        if (q.isNotEmpty()) {
+                                            guidanceInput = ""
+                                            onAskPrayerGuidance(q, prayerCtx)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            if (!prayerGuidanceError.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = EmeraldDeep,
+                                    border = BorderStroke(1.dp, ErrorCrimson.copy(alpha = 0.8f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = prayerGuidanceError,
+                                        color = SoftChampagne,
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 20.sp,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+
+                            if (prayerGuidanceMessages.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    prayerGuidanceMessages.takeLast(4).forEach { msg ->
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (msg.isUser) EmeraldSurface else EmeraldDeep.copy(alpha = 0.9f),
+                                            border = BorderStroke(1.dp, if (msg.isUser) EmeraldBright.copy(alpha = 0.7f) else BrightGold.copy(alpha = 0.75f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(10.dp)) {
+                                                Text(
+                                                    text = if (msg.isUser) "سؤالك:" else "التوجيه الفقهي الموثق:",
+                                                    color = if (msg.isUser) EmeraldBright else BrightGold,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp
+                                                )
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                if (!msg.isUser && !isPrayerGuidanceStreaming && msg.text != "...") {
+                                                    AiAdaptiveResponseView(
+                                                        responseKey = msg.id,
+                                                        fullText = msg.text,
+                                                        mode = deliveryMode,
+                                                        soundEngine = soundEngine,
+                                                        gender = gender
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = msg.text,
+                                                        color = IvoryText,
+                                                        fontSize = 14.5.sp,
+                                                        lineHeight = 23.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

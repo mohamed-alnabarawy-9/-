@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.NetworkStatus
 import com.example.data.IslamicStaticCatalog
 import com.example.data.SoundEngine
 import com.example.model.AiDeliveryMode
@@ -86,6 +87,8 @@ import com.example.ui.theme.SoftChampagne
 import com.example.viewmodel.AiTaskState
 
 private val SHEIKH_PILL_TOPICS = listOf(
+    "فجر فاتني" to "صلاة الفجر راحت عليا ونمت، أعمل إيه لما أصحى؟",
+    "تأخير الصلاة" to "هل يجوز تأخير الصلاة عشان الشغل أو المواصلات؟",
     "الزكاة" to "ما هي شروط ومقادير الزكاة الواجبة؟",
     "الصيام" to "ما هي مبطلات الصيام وآدابه المستحبة؟",
     "أحكام الصلاة" to "ما هي شروط وأركان الصلاة والخشوع فيها؟",
@@ -99,6 +102,7 @@ fun SheikhScreen(
     errorMsg: String?,
     soundEngine: SoundEngine,
     gender: UserGender = UserGender.MALE,
+    networkStatus: NetworkStatus? = null,
     onSendQuestion: (String) -> Unit,
     onSaveAnswer: (String) -> Unit,
     onBack: () -> Unit,
@@ -294,10 +298,16 @@ fun SheikhScreen(
                     }
                 }
 
+                if (networkStatus != null) {
+                    item {
+                        ConnectivityNoticeBanner(networkStatus = networkStatus)
+                    }
+                }
+
                 if (errorMsg != null) {
                     item {
                         RoyalCard(borderColor = ErrorCrimson) {
-                            Text(errorMsg, color = ErrorCrimson, fontSize = 13.sp)
+                            Text(errorMsg, color = SoftChampagne, fontSize = 13.sp, lineHeight = 20.sp)
                         }
                     }
                 }
@@ -385,6 +395,7 @@ fun HadithScreen(
     hadithAiState: AiTaskState<String>,
     soundEngine: SoundEngine,
     gender: UserGender = UserGender.MALE,
+    networkStatus: NetworkStatus? = null,
     onQueryHadithAi: (String) -> Unit,
     onSpeakHadith: (String) -> Unit,
     onSaveHadith: (String, String, String) -> Unit,
@@ -536,6 +547,12 @@ fun HadithScreen(
                         }
                     }
 
+                    if (networkStatus != null) {
+                        item {
+                            ConnectivityNoticeBanner(networkStatus = networkStatus)
+                        }
+                    }
+
                     when (hadithAiState) {
                         AiTaskState.Loading -> {
                             item {
@@ -551,7 +568,7 @@ fun HadithScreen(
                         is AiTaskState.Error -> {
                             item {
                                 RoyalCard(borderColor = ErrorCrimson) {
-                                    Text(hadithAiState.message, color = ErrorCrimson)
+                                    Text(hadithAiState.message, color = SoftChampagne, fontSize = 13.sp, lineHeight = 20.sp)
                                 }
                             }
                         }

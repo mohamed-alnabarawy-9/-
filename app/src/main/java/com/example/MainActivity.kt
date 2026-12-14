@@ -73,6 +73,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.core.NetworkMonitor
 import com.example.core.configureAppCheck
 import com.example.data.AiIslamicRepository
 import com.example.data.GitHubReleaseUpdate
@@ -146,8 +147,12 @@ class MainActivity : ComponentActivity() {
 fun AppNavigation() {
     val context = LocalContext.current
     val soundEngine = remember { SoundEngine(context.applicationContext) }
-    DisposableEffect(soundEngine) {
-        onDispose { soundEngine.release() }
+    val networkMonitor = remember { NetworkMonitor(context.applicationContext) }
+    DisposableEffect(soundEngine, networkMonitor) {
+        onDispose {
+            soundEngine.release()
+            networkMonitor.unregister()
+        }
     }
 
     val userVm: MainUserViewModel = viewModel(
@@ -167,7 +172,8 @@ fun AppNavigation() {
             initializer {
                 IslamicAiViewModel(
                     aiRepository = AiIslamicRepository(),
-                    soundEngine = soundEngine
+                    soundEngine = soundEngine,
+                    networkMonitor = networkMonitor
                 )
             }
         }
@@ -177,6 +183,7 @@ fun AppNavigation() {
     val savedItemsState by userVm.savedItemsState.collectAsStateWithLifecycle()
     val bookmarksState by userVm.quranBookmarksState.collectAsStateWithLifecycle()
     val schedulesState by userVm.schedulesState.collectAsStateWithLifecycle()
+    val networkStatus by aiVm.networkStatus.collectAsStateWithLifecycle()
     val isSpeaking by soundEngine.isSpeaking.collectAsStateWithLifecycle()
     val statusFeedback by userVm.statusFeedback.collectAsStateWithLifecycle()
     val prayerWakeAlert by userVm.showPrayerWakeAlert.collectAsStateWithLifecycle()
@@ -335,6 +342,7 @@ fun AppNavigation() {
                                 googleSession = googleSession,
                                 isAuthBusy = isAuthBusy,
                                 authNotice = authNotice,
+                                soundEngine = soundEngine,
                                 onSignInGoogle = { userVm.signInWithGoogle(context) },
                                 onSwitchGoogleAccount = { userVm.switchGoogleAccount(context) },
                                 onSignOutGoogle = { userVm.signOutGoogle(context) },
@@ -355,9 +363,19 @@ fun AppNavigation() {
                         }
 
                         composable(AppSection.LEARN_PRAYER.route) {
+                            val prayerGuidanceMsgs by aiVm.prayerGuidanceMessages.collectAsStateWithLifecycle()
+                            val isGuidanceStreaming by aiVm.isPrayerGuidanceStreaming.collectAsStateWithLifecycle()
+                            val guidanceErr by aiVm.prayerGuidanceError.collectAsStateWithLifecycle()
                             LearnPrayerScreen(
                                 soundEngine = soundEngine,
                                 gender = gender,
+                                prayerGuidanceMessages = prayerGuidanceMsgs,
+                                isPrayerGuidanceStreaming = isGuidanceStreaming,
+                                prayerGuidanceError = guidanceErr,
+                                networkStatus = networkStatus,
+                                onAskPrayerGuidance = { q, ctx ->
+                                    aiVm.askPrayerGuidance(q, ctx, profile.displayName, gender)
+                                },
                                 onSaveLesson = { step ->
                                     userVm.saveItemToVault(
                                         category = SavedCategory.CORRECTION,
@@ -500,6 +518,7 @@ fun AppNavigation() {
                                 hasRecordedAudio = hasRec,
                                 recitationState = recState,
                                 soundEngine = soundEngine,
+                                networkStatus = networkStatus,
                                 userName = profile.displayName,
                                 gender = gender,
                                 onSelectSurah = { userVm.loadSurah(it) },
@@ -536,6 +555,7 @@ fun AppNavigation() {
                             val recSecs by soundEngine.recordingSeconds.collectAsStateWithLifecycle()
                             val hasRec by soundEngine.hasRecordedAudio.collectAsStateWithLifecycle()
                             val vqState by aiVm.voiceQualityState.collectAsStateWithLifecycle()
+                            val vCoachState by aiVm.voiceCoachState.collectAsStateWithLifecycle()
                             val reciter = remember(profile.preferredReciterId) {
                                 IslamicStaticCatalog.reciters.firstOrNull { it.id == profile.preferredReciterId }
                                     ?: IslamicStaticCatalog.reciters.first()
@@ -552,6 +572,11 @@ fun AppNavigation() {
                                 voiceQualityState = vqState,
                                 soundEngine = soundEngine,
                                 gender = gender,
+                                voiceCoachState = vCoachState,
+                                networkStatus = networkStatus,
+                                onAskVoiceCoach = { q, sName, aNum, lastFb ->
+                                    aiVm.askVoiceCoach(q, sName, aNum, lastFb, profile.displayName, gender)
+                                },
                                 onSelectSurah = { userVm.loadSurah(it) },
                                 onPlayReferenceAyah = { ayah ->
                                     userVm.playAyahRecitation(ayah, reciter, autoContinue = false)
@@ -637,6 +662,7 @@ fun AppNavigation() {
                                 errorMsg = errMsg,
                                 soundEngine = soundEngine,
                                 gender = gender,
+                                networkStatus = networkStatus,
                                 onSendQuestion = { q ->
                                     aiVm.sendSheikhQuestion(q, profile.displayName, gender)
                                 },
@@ -659,6 +685,7 @@ fun AppNavigation() {
                                 hadithAiState = hadithState,
                                 soundEngine = soundEngine,
                                 gender = gender,
+                                networkStatus = networkStatus,
                                 onQueryHadithAi = { aiVm.queryHadith(it) },
                                 onSpeakHadith = { txt -> soundEngine.speakArabic(txt, gender) },
                                 onSaveHadith = { title, content, ref ->
@@ -679,6 +706,7 @@ fun AppNavigation() {
                                 soundEngine = soundEngine,
                                 offlineSemanticResult = offlineSemanticDua,
                                 gender = gender,
+                                networkStatus = networkStatus,
                                 onFindDuas = { need ->
                                     aiVm.findDuasForNeed(need, profile.displayName, gender)
                                 },
@@ -695,6 +723,7 @@ fun AppNavigation() {
                         composable(AppSection.DAILY_GROWTH.route) {
                             val qsState by aiVm.clarifyingQuestionsState.collectAsStateWithLifecycle()
                             val schedState by aiVm.generatedScheduleState.collectAsStateWithLifecycle()
+                            val coachState by aiVm.growthCoachState.collectAsStateWithLifecycle()
                             DailyGrowthScreen(
                                 city = profile.locationCity,
                                 timeZoneId = profile.locationTimeZoneId.ifBlank { "Africa/Cairo" },
@@ -704,6 +733,8 @@ fun AppNavigation() {
                                 savedSchedules = schedules,
                                 soundEngine = soundEngine,
                                 gender = gender,
+                                growthCoachState = coachState,
+                                networkStatus = networkStatus,
                                 onStartPlanning = { goals ->
                                     aiVm.startDailyPlanning(goals, profile.displayName, gender)
                                 },
@@ -718,6 +749,9 @@ fun AppNavigation() {
                                 },
                                 onSaveSchedule = { dateKey, summary, tasks ->
                                     userVm.saveSchedule(dateKey, summary, tasks)
+                                },
+                                onAskGrowthCoach = { q, g ->
+                                    aiVm.askGrowthCoach(q, g, prayers, profile.displayName, gender)
                                 },
                                 onBack = { navController.popBackStack() },
                                 onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }

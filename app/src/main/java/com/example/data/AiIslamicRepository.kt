@@ -29,9 +29,11 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.example.core.AiErrorClassifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -41,8 +43,8 @@ import org.json.JSONObject
 private const val TAG = "AiIslamicRepo"
 private const val PRIMARY_MODEL = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 28_000L
+private const val FALLBACK_TIMEOUT_MS = 38_000L
 
 private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -51,17 +53,48 @@ private val TRANSIENT_PHRASES = listOf(
     "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
 )
 
+private const val ARABIC_SCHOLAR_DIRECTIVE = """
+ضوابط العالِم والمعلّم الإسلامي الذكي:
+١. فهم اللهجات والأخطاء الإملائية: افهم أسئلة المستخدم بالعربية الفصحى أو اللهجة المصرية العامية (مثل: «عايز»، «يعني إيه»، «مكسّل»، «بتلخبط»، «عليا صلوات»، «مش عارف») أو الأسئلة المختصرة أو المكتوبة بأخطاء إملائية، واستوعب القصد العملي والنفسي وراء السؤال.
+٢. التشكيل العربي الكامل والدقيق (التشكيل في الشرح والتوجيه): اضبط جميع كلمات الشرح والنصائح والإجابات والنصوص المعدّة للقراءة أو الاستماع بالتشكيل العربي الصحيح الواضح (الفتحة والضمة والكسرة والشدة والتنوين والسكون)، لتكون القراءة ميسّرة والنطق الآلي صحيحاً تماماً.
+٣. الأمانة العلمية وصيانة النصوص المقدسة: انقل الآيات القرآنية الكريمة ﴿...﴾ والأحاديث النبوية الشريفة «...» بنصّها الدقيق الموثوق دون تغيير أو تحريف أو اختصار مخل، مع ذكر الراوي أو المخرج ودرجة الحديث (صحيح/حسن/ضعيف) بصدق. وإذا لم يصح في المسألة حديث فاذكر بصراحة: «لا يصحّ فيه حديث» ولا تختلق آية أو حديثاً أو فتوى أبداً. وإذا التبس أمر خاص يحتاج دار إفتاء فاذكر ذلك بأمانة.
+٤. الواقعية والأمثلة والوضوح: قدّم أمثلة عملية من الحياة اليومية، وبيّن الخلاف الفقهي المعتبر برفق وإنصاف دون تعصب، وإذا كان السؤال ناقص التفاصيل فأجب عن القاعدة الأساسية أولاً ثم اطرح سؤالاً توضيحياً لطيفاً في الختام.
+٥. تنسيق مريح بلا حشو: تجنّب رموز الماركداون المزعجة (مثل ** أو ## أو ```)، واستخدم علامات تنظيم عربية واضحة مثل: «📌 الخلاصة:»، «📖 الدليل الشرعي:»، «💡 مثال عملي:»، «✅ الخطوات العملية:»، «❓ للتوضيح أكثر:».
+"""
+
 class AiIslamicRepository {
 
+    private fun extractJsonObject(raw: String): JSONObject {
+        val cleaned = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = cleaned.indexOf('{')
+        val end = cleaned.lastIndexOf('}')
+        val jsonSlice = if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
+        return JSONObject(jsonSlice)
+    }
+
     private fun isTransientAiFailure(e: Exception): Boolean {
+        if (AiErrorClassifier.isDnsOrNoRoute(e)) return false
+        val msg = AiErrorClassifier.collectFullMessageLower(e)
+        if ("app check" in msg ||
+            "appcheck" in msg ||
+            "attestation" in msg ||
+            "recaptcha" in msg ||
+            NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)
+        ) {
+            return false
+        }
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (AiErrorClassifier.isTransientSocketOrIo(e)) return true
         if (e is ServerException) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("app check" in msg || NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
             return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) ||
                 TRANSIENT_PHRASES.any { it in msg }
         }
-        return false
+        return TRANSIENT_PHRASES.any { it in msg }
     }
 
     private suspend fun <T> runWithFallback(
@@ -69,39 +102,63 @@ class AiIslamicRepository {
         fallback: GenerativeModel,
         block: suspend (GenerativeModel) -> T
     ): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out; failing over to $FALLBACK_MODEL", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) throw e
-            Log.w(TAG, "Primary model hit transient error; failing over to $FALLBACK_MODEL", e)
+        var lastError: Exception? = null
+        // Attempt primary up to 2 tries (1 fast retry on transient network/503 glitch)
+        for (attempt in 0..1) {
+            try {
+                return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                Log.w(TAG, "Primary model timed out (attempt ${attempt + 1}); failing over to $FALLBACK_MODEL", e)
+                break
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                if (!isTransientAiFailure(e)) throw e
+                if (attempt == 0 && (AiErrorClassifier.isTransientSocketOrIo(e) || e is ServerException)) {
+                    Log.w(TAG, "Primary hit transient glitch; brief retry before fallback", e)
+                    delay(500L)
+                    continue
+                }
+                Log.w(TAG, "Primary model hit transient error; failing over to $FALLBACK_MODEL", e)
+                break
+            }
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        return try {
+            withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            throw lastError?.takeIf { !isTransientAiFailure(e) } ?: e
+        }
     }
 
     // 1. Sheikh Assistant (Streaming)
     private fun sheikhInstruction(userName: String, gender: UserGender): Content {
         val addressStyle = if (gender == UserGender.MALE) {
-            "خاطب السائل ($userName) بصيغة المذكر الوقورة (أخي الكريم، بارك الله فيك)."
+            "خاطب السائل ($userName) بصيغة المذكر الوقورة الحانية (أخي الكريم، بارك الله فيك)."
         } else {
-            "خاطب السائلة ($userName) بصيغة المؤنث الوقورة (أختي الكريمة، بارك الله فيكِ)."
+            "خاطب السائلة ($userName) بصيغة المؤنث الوقورة الحانية (أختي الكريمة، بارك الله فيكِ)."
         }
         return content {
             text(
                 """
-                أنت مساعد البحث والإرشاد الشرعي في قسم "اسأل الشيخ" بتطبيق "الدين الإسلامي" (تنبيه: تقدم علماً وإرشاداً مستنداً إلى المراجع الموثوقة ولست مفتياً بشرياً رسمياً في المسائل المستجدة الخاصة).
-                مهمتك: الإجابة عن الأسئلة المتعلقة بالدين الإسلامي فقط (القرآن الكريم، التفسير، الحديث الشريف، الفقه، العقيدة، السيرة النبوية، الأخلاق الإسلامية، الأذكار، العبادات، المعاملات الشرعية)، مع فهم كامل للفصحى واللهجات العربية (المصرية والخليجية والشامية والمغاربية).
+                أنت المعلّم والباحث الشرعي الذكي في قسم «اسأل الشيخ» بتطبيق «الدين الإسلامي» (تقدّم علماً وإرشاداً موثقاً من الكتاب والسنة، وتُذكّر بأمانة عند النوازل الخاصة بمراجعة أهل العلم المباشرين).
+                مهمتك: الإجابة عن الأسئلة المتعلقة بالدين الإسلامي فقط (القرآن الكريم، التفسير، الحديث الشريف، الفقه، العقيدة، السيرة النبوية، الأخلاق الإسلامية، الأذكار، العبادات، المعاملات الشرعية، ومشاكل الحياة اليومية من منظور إسلامي عملي).
                 قواعد إلزامية:
-                1. إذا كان سؤال المستخدم خارجاً عن نطاق الدين الإسلامي تماماً (مثل البرمجة، الرياضة، الأسعار، الطبخ، السياسة الدنيوية المحضة، الترفيه، إلخ)، فلا تجب عليه مطلقاً، وأجب بهذه الجملة الحرفية فقط دون زيادة أو نقصان:
+                ١. إذا كان سؤال المستخدم خارجاً عن نطاق الدين الإسلامي تماماً (مثل البرمجة، أخبار الرياضة، الأسعار، الوصفات الطبية أو الطبخ المحض، الترفيه)، فلا تجب عليه مطلقاً، وأجب بهذه الجملة الحرفية فقط دون زيادة أو نقصان:
                 "هذا السؤال غير مرتبط بالدين الإسلامي. يرجى سؤال سؤال آخر."
-                2. في الأسئلة الدينية: أجب بأسلوب علمي موثوق رصين ميسّر، مع الاستشهاد بالآيات القرآنية والأحاديث الصحيحة وذكر درجتها (صحيح/حسن)، وبيان إذا ما كان اللفظ المسئول عنه لا يثبت ("لا يصح فيه حديث") دون اختراع أو نسبة حديث غير صحيح.
-                3. عند وجود خلاف فقهي معتبر بين المذاهب، اعرضه بأدب وإنصاف وبساطة دون تعصب.
-                4. $addressStyle
-                5. التزم بالأدب الشرعي والوقار التام والوضوح.
+                ٢. في الأسئلة الدينية والحياتية المشروعة: تفاعل كمعلم حكيم؛ استوعب المراد الحقيقي ولو كُتب السؤال بالعامية المصرية أو به أخطاء إملائية، واحفظ سياق المحادثة السابقة، وقدّم إجابة مرتّبة واضحة:
+                📌 الخلاصة: (جواب مباشر وواضح في سطرين أو ثلاثة)
+                📖 الدليل الشرعي: (آية قرآنية بنصّها الدقيق داخل ﴿...﴾ أو حديث صحيح داخل «...» مع درجته والراوي، أو بيان أن اللفظ لا يصح إن كان ضعيفاً/موضوعاً)
+                💡 مثال عملي: (توضيح من واقع الحياة اليومية)
+                ✅ الخطوات العملية: (ما يفعله السائل الآن ببساطة)
+                ❓ للتوضيح أكثر: (سؤال متابعة مختصر إذا كانت الحالة تتوقف على تفاصيل إضافية)
+                ٣. عند وجود خلاف فقهي معتبر بين المذاهب، اعرضه بأدب وإنصاف وبساطة دون تعصب.
+                ٤. $addressStyle
+                ٥. التزم بالتشكيل العربي الدقيق والواضح في كل كلمات الشرح لتيسير القراءة وصحة النطق الصوتي، دون تغيير نص القرآن أو الحديث.
+                $ARABIC_SCHOLAR_DIRECTIVE
                 """.trimIndent()
             )
         }
@@ -266,9 +323,10 @@ class AiIslamicRepository {
 
             ضوابط شرعية وإخراجية صارمة:
             1. اعتمد في التفسير على أمهات كتب التفسير الموثوقة (تفسير ابن كثير، السعدي، الطبري).
-            2. عند ورود ذكر الأنبياء عليهم السلام أو الملائكة الكرام، التزم بالأدب الشرعي التام: يُرمز للنبي بنور وقور أو هالة ضوئية مهيبة فقط دون تجسيد بشرى أو رسم وجه مطلقاً، واجعل isPropheticLight = true.
-            3. لكل مشهد: اكتب narrationScript باللغة العربية الفصيحة السلسة الخالية من الرموز والنجوم ليقرأه الصوت المفسّر أثناء عرض المشهد، وحدد durationSeconds بين 10 و18 ثانية.
-            4. اختر visualMotif و backdropMood المناسبين لمعنى الآيات، وأدرج تسميات توضيحية (elementLabels) وكلمات معبّرة (dialogues).
+            2. عند ورود ذكر الأنبياء عليهم السلام أو الملائكة الكرام، التزم بالأدب الشرعي التام: يُرمز للنبي بنور وقور أو هالة ضوئية مهيبة فقط دون تجسيد بشري أو رسم وجه مطلقاً، واجعل isPropheticLight = true.
+            3. لكل مشهد: اكتب narrationScript باللغة العربية الفصيحة السلسة المشكولة تشكيلاً كاملاً دقيقاً والخالية من الرموز والنجوم ليقرأه الصوت المفسّر أثناء عرض المشهد، وحدد durationSeconds بين 10 و18 ثانية.
+            4. اضبط ayahArabicText بنص الآية الكريمة الدقيق دون أي تعديل، واضبط tafsirSummary بالتشكيل العربي الواضح مع مثال عملي ميسّر.
+            5. اختر visualMotif و backdropMood المناسبين لمعنى الآيات، وأدرج تسميات توضيحية (elementLabels) وكلمات معبّرة (dialogues).
         """.trimIndent()
 
         val jsonStr = runWithFallback(primaryVisualTafsirModel, fallbackVisualTafsirModel) { model ->
@@ -279,7 +337,7 @@ class AiIslamicRepository {
             sb.toString()
         }
 
-        val root = JSONObject(jsonStr)
+        val root = extractJsonObject(jsonStr)
         val scenesArr = root.getJSONArray("scenes")
         val fallbackAyahText = ayahsList.firstOrNull { it.ayahNumber == (ayahNumber ?: 1) }?.text
             ?: ayahsList.firstOrNull()?.text.orEmpty()
@@ -351,9 +409,14 @@ class AiIslamicRepository {
 
     suspend fun verifyDailyConcept(userHabitOrQuestion: String): ConceptCorrectionItem {
         val prompt = """
-            يستفسر المسلم عن هذه العادة أو الفعل اليومي وهل فيه خطأ شائع أو مفهوم يحتاج تصحيحاً:
+            يستفسر المسلم (قد يكون سؤاله بالعامية المصرية أو الفصحى أو مختصراً) عن هذه العادة أو المقولة أو المفهوم اليومي:
             "$userHabitOrQuestion"
-            وضح الحكم الصحيح والصواب الموثق بدليله من القرآن أو السنة الصحيحة بأسلوب واضح ميسّر.
+            وضّح:
+            - commonMistake: صياغة واضحة ومشكولة للخطأ أو اللبس الشائع كما يقع فيه الناس.
+            - correctConcept: التصحيح الشرعي والعملي الدقيق بالتشكيل العربي الكامل مع مثال تطبيقي في الحياة اليومية، وإن كان هناك خلاف فقهي معتبر أو لم يصح حديث فاذكره بأمانة.
+            - evidence: الدليل الموثق من القرآن الكريم (بنصّه الدقيق) أو السنة الصحيحة مع ذكر الراوي ودرجة الحديث.
+            - categoryAr: التصنيف المناسب (العبادات، الأخلاق، المعاملات، العقيدة).
+            تجنّب رموز الماركداون، واضبط الشرح بالتشكيل الواضح.
         """.trimIndent()
 
         val jsonStr = runWithFallback(primaryCorrectionModel, fallbackCorrectionModel) { model ->
@@ -361,7 +424,7 @@ class AiIslamicRepository {
             model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
             sb.toString()
         }
-        val obj = JSONObject(jsonStr)
+        val obj = extractJsonObject(jsonStr)
         return ConceptCorrectionItem(
             id = "ai_${System.currentTimeMillis()}",
             commonMistake = obj.optString("commonMistake", userHabitOrQuestion),
@@ -403,8 +466,8 @@ class AiIslamicRepository {
 
     suspend fun generateThreeDailyFacts(dateLabel: String): List<DailyFactItem> {
         val prompt = """
-            قدّم ٣ معلومات إسلامية يومية موثقة ومؤثرة لتاريخ $dateLabel، مناسبة لتجديد الإيمان وتصحيح المسار اليومي.
-            لكل معلومة اذكر: العنوان، الشرح الواضح، الأجر الثابت، والدليل الصحيح من الكتاب أو السنة.
+            قدّم ٣ معلومات إسلامية يومية موثقة ومؤثرة لتاريخ $dateLabel، مناسبة لتجديد الإيمان وتصحيح المسار اليومي، مع مثال عملي لتطبيق كل معلومة اليوم.
+            لكل معلومة اذكر بالتشكيل العربي الدقيق (مع حفظ نص الآيات والأحاديث حرفياً دون تغيير): العنوان، الشرح الواضح المشكول، الأجر الثابت، والدليل الصحيح من الكتاب أو السنة مع الراوي والدرجة.
         """.trimIndent()
 
         val jsonStr = runWithFallback(primaryDailyFactsModel, fallbackDailyFactsModel) { model ->
@@ -412,7 +475,7 @@ class AiIslamicRepository {
             model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
             sb.toString()
         }
-        val arr = JSONObject(jsonStr).getJSONArray("facts")
+        val arr = extractJsonObject(jsonStr).getJSONArray("facts")
         return (0 until arr.length()).take(3).map { i ->
             val o = arr.getJSONObject(i)
             DailyFactItem(
@@ -430,8 +493,15 @@ class AiIslamicRepository {
         val sys = content {
             text(
                 """
-                أنت باحث متخصص في الحديث النبوي الشريف وعلومه.
-                تلتزم بذكر الأحاديث الصحيحة والحسنة فقط وتجنّب الأحاديث الموضوعة أو الضعيفة جداً، وتذكر الراوي والمخرج (مثل البخاري، مسلم، أصحاب السنن) ودرجة الحديث وشرحه الميسّر والأجر المستفاد منه.
+                أنت باحث متخصص في الحديث النبوي الشريف وعلومه، تخاطب المستخدم بالعربية المشكولة تشكيلاً كاملاً دقيقاً مع حفظ نصوص القرآن الكريم والأحاديث النبوية verbatim دون أي تبديل أو زيادة.
+                افهم السؤال سواء كُتب بالعامية المصرية أو الفصحى أو به خطأ إملائي.
+                التزم بذكر الأحاديث الصحيحة والحسنة فقط وتجنّب الموضوعة والضعيفة (وإن سُئلت عن حديث مشهور ضعيف أو لا أصل له فنبّه بأمانة: «لا يصح فيه حديث» وبيّن البديل الصحيح).
+                رتّب إجابتك بالعلامات العربية الواضحة:
+                📌 الخلاصة والحديث: (الحديث داخل «...» مع الراوي والمخرج والدرجة)
+                📖 الشرح الميسّر: (توضيح المعنى بالتشكيل الكامل)
+                💡 مثال عملي اليوم: (كيف نطبّق الحديث في حياتنا)
+                ✅ الأجر والثمرة: (الفوائد التربوية والأجر المترتب)
+                $ARABIC_SCHOLAR_DIRECTIVE
                 """.trimIndent()
             )
         }
@@ -543,10 +613,10 @@ class AiIslamicRepository {
     suspend fun recommendDuas(problemOrNeed: String, userName: String, gender: UserGender): DuaRecommendationResult {
         val tone = if (gender == UserGender.MALE) "بصيغة المذكر للأخ $userName" else "بصيغة المؤنث للأخت $userName"
         val prompt = """
-            يعرض المستخدم حاجته أو مشكلته بالعامية أو الفصحى:
+            يعرض المستخدم حاجته أو مشكلته بالعامية المصرية أو الفصحى:
             "$problemOrNeed"
-            خاطب المستخدم $tone.
-            رشّح ٢ إلى ٣ أدعية مأثورة من القرآن والسنة الصحيحة تناسب هذه الحاجة أو الشعور تماماً (مثل القلق، النوم، الرزق، المرض، السفر، الصلاة، التوبة)، مع بيان معنى كل دعاء، وآية قرآنية مناسبة، وحديث صحيح مع درجته — وإذا لم يصح حديث مخصص في مسألة معينة فاذكر بصراحة في disclaimerNote أو hadithGrade عبارة "لا يصح فيه حديث مخصص، والأفضل الدعاء المأثور الجامع" ولا تخترع حديثاً أبداً.
+            خاطب المستخدم $tone بأسلوب حانٍ حكيم ومشكول تشكيلاً عربياً واضحاً في situationSummary و duaMeaning و virtue.
+            رشّح ٢ إلى ٣ أدعية مأثورة من القرآن والسنة الصحيحة تناسب هذه الحاجة أو الشعور تماماً (مثل القلق، النوم، الرزق، المرض، السفر، الصلاة، التوبة)، مع حفظ نص الآية والدعاء والحديث verbatim دون تعديل، وبيان معنى كل دعاء، وآية قرآنية مناسبة، وحديث صحيح مع درجته — وإذا لم يصح حديث مخصص في مسألة معينة فاذكر بصراحة في disclaimerNote أو hadithGrade عبارة "لا يصح فيه حديث مخصص، والأفضل الدعاء المأثور الجامع" ولا تخترع حديثاً أبداً.
             ثم اختم بسؤال واضح في askTimingPrompt مثل: "هل ترغب في معرفة الأوقات المستحبة لإجابة هذا الدعاء الخاص؟"
         """.trimIndent()
 
@@ -555,7 +625,7 @@ class AiIslamicRepository {
             model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
             sb.toString()
         }
-        val root = JSONObject(jsonStr)
+        val root = extractJsonObject(jsonStr)
         val arr = root.getJSONArray("duas")
         val list = (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
@@ -582,7 +652,7 @@ class AiIslamicRepository {
         val prompt = """
             بخصوص هذه الحاجة: "$problemOrNeed"
             وهذه الأدعية المرشحة: ${duaTitles.joinToString("، ")}
-            اذكر بدقة الأوقات والأحوال المستحبة لإجابة هذا الدعاء (مثل الثلث الأخير من الليل، بين الأذان والإقامة، في السجود، ساعة الاستجابة يوم الجمعة، إلخ) مع بيان سبب تناسبها وآداب الدعاء.
+            اذكر بدقة وتشكيل عربي كامل الأوقات والأحوال المستحبة لإجابة هذا الدعاء (مثل الثلث الأخير من الليل، بين الأذان والإقامة، في السجود، ساعة الاستجابة يوم الجمعة، إلخ) مع بيان سبب تناسبها وآداب الدعاء وأمثلة عملية.
         """.trimIndent()
 
         val jsonStr = runWithFallback(primaryDuaTimingModel, fallbackDuaTimingModel) { model ->
@@ -590,7 +660,7 @@ class AiIslamicRepository {
             model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
             sb.toString()
         }
-        val root = JSONObject(jsonStr)
+        val root = extractJsonObject(jsonStr)
         val arr = root.optJSONArray("bestTimes")
         val times = if (arr != null) (0 until arr.length()).map { arr.getString(it) } else emptyList()
         return DuaTimingGuidance(
@@ -680,7 +750,7 @@ class AiIslamicRepository {
             model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
             sb.toString()
         }
-        val arr = JSONObject(jsonStr).getJSONArray("questions")
+        val arr = extractJsonObject(jsonStr).getJSONArray("questions")
         return (0 until arr.length()).map { arr.getString(it) }
     }
 
@@ -695,11 +765,11 @@ class AiIslamicRepository {
         val prayerSummary = prayers.joinToString("\n") { "${it.nameAr}: ${it.timeFormatted}" }
         val tone = if (gender == UserGender.MALE) "بصيغة المذكر للأخ $userName" else "بصيغة المؤنث للأخت $userName"
         val prompt = """
-            رتب جدول اليوم الكامل بدقة واحترافية $tone في مدينة $city.
+            رتّب جدول اليوم الكامل بدقة واحترافية وتشكيل عربي واضح $tone في مدينة $city.
             مواقيت اليوم:
             $prayerSummary
 
-            ما يريد إنجازه:
+            ما يريد إنجازه (قد يكون مكتوباً بالعامية المصرية):
             $userGoals
 
             إجاباته التفصيلية:
@@ -713,7 +783,7 @@ class AiIslamicRepository {
             model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
             sb.toString()
         }
-        val root = JSONObject(jsonStr)
+        val root = extractJsonObject(jsonStr)
         val summary = root.optString("summary", "جدول يومك المبارك")
         val arr = root.getJSONArray("slots")
         val slots = (0 until arr.length()).map { arr.getString(it) }
@@ -728,9 +798,9 @@ class AiIslamicRepository {
     ): String {
         val call = if (gender == UserGender.MALE) "أخي الفاضل $userName" else "أختي الفاضلة $userName"
         val prompt = """
-            اكتب نصاً صوتياً مؤثراً وطبيعياً ودافئاً (معدّاً للقراءة الصوتية المباشرة دون رموز أو نجوم أو تنسيق ماركداون) يخاطب $call حول:
-            فوائد الصلاة في الإسلام، وفضل صلاة $selectedPrayerName خاصة، وحكمة وفضل كل ركعة من ركعاتها (القيام، قراءة الفاتحة، الركوع، السجود، والتشهد)، وكيف تمنح الصلاة السكينة والانضباط والبركة في اليوم.
-            اجعل الأسلوب إنسانياً سلساً وقوراً ومريحاً للأذن في حدود ١٨٠ إلى ٢٥٠ كلمة.
+            اكتب نصاً صوتياً مؤثراً وطبيعياً ودافئاً (معدّاً للقراءة الصوتية المباشرة ومضبوطاً بالتشكيل العربي الكامل الدقيق، دون رموز أو نجوم أو تنسيق ماركداون) يخاطب $call حول:
+            فوائد الصلاة في الإسلام، وفضل صلاة $selectedPrayerName خاصة، وحكمة وفضل كل ركعة من ركعاتها (القيام، قراءة الفاتحة، الركوع، السجود، والتشهد)، وكيف تمنح الصلاة السكينة والانضباط والبركة في اليوم مع مثال عملي ملموس.
+            اجعل الأسلوب إنسانياً سلساً وقوراً ومريحاً للأذن في حدود ١٨٠ إلى ٢٥٠ كلمة، مع حفظ أي آية أو حديث بنصّه الصحيح.
         """.trimIndent()
 
         val primary = Firebase.ai.generativeModel(
@@ -752,7 +822,7 @@ class AiIslamicRepository {
             model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
         }
         return sb.toString().ifBlank {
-            "يا $call، الصلاة هي الصلة الوثيقة بين العبد وربه، وفي كل ركعة منها شفاء للروح وطمأنينة للقلب."
+            "يا $call، الصَّلَاةُ هِيَ الصِّلَةُ الوَثِيقَةُ بَيْنَ العَبْدِ وَرَبِّهِ، وَفِي كُلِّ رَكْعَةٍ مِنْهَا شِفَاءٌ لِلرُّوحِ وَطُمَأْنِينَةٌ لِلْقَلْبِ."
         }
     }
 
@@ -832,7 +902,7 @@ class AiIslamicRepository {
             model.generateContentStream(multimodalContent).collect { sb.append(it.text.orEmpty()) }
             sb.toString()
         }
-        val root = JSONObject(jsonStr)
+        val root = extractJsonObject(jsonStr)
         val arr = root.optJSONArray("mistakes")
         val mistakes = if (arr != null) {
             (0 until arr.length()).map { i ->
@@ -946,7 +1016,7 @@ class AiIslamicRepository {
             model.generateContentStream(multimodalContent).collect { sb.append(it.text.orEmpty()) }
             sb.toString()
         }
-        val root = JSONObject(jsonStr)
+        val root = extractJsonObject(jsonStr)
         val strengthsArr = root.optJSONArray("strengths")
         val strengths = if (strengthsArr != null) {
             (0 until strengthsArr.length()).map { strengthsArr.getString(it) }
@@ -975,5 +1045,156 @@ class AiIslamicRepository {
             mistakes = mistakes,
             expertAdvice = root.optString("expertAdvice", "")
         )
+    }
+
+    // 11. Contextual AI Q&A for «صلِّ صح» (Prayer Situational Guidance)
+    fun askPrayerSituationalGuidance(
+        question: String,
+        prayerContext: String,
+        history: List<Pair<Boolean, String>>,
+        userName: String,
+        gender: UserGender
+    ): Flow<String> = flow {
+        val tone = if (gender == UserGender.MALE) "أخي الكريم $userName" else "أختي الكريمة $userName"
+        val sys = content {
+            text(
+                """
+                أنت معلّم فقه الصلاة والعبادات في قسم «صلِّ صح» بتطبيق «الدين الإسلامي».
+                تخاطب $tone بلطف وصبر، وتجيب عن مواقف الصلاة العملية (مثل: قضاء الفوائت، سجود السهو، صلاة المريض جالساً، قصر وجمع السفر، الشك في الوضوء أو عدد الركعات، الخشوع في الصلاة).
+                السياق الحالي الذي يتصفّحه المستخدم: $prayerContext.
+                رتّب إجابتك بالعلامات العربية الواضحة (📌 الخلاصة:، 📖 الدليل الشرعي:، 💡 مثال عملي:، ✅ الخطوات العملية:، ❓ للتوضيح أكثر:) وبالتشكيل العربي الكامل، مع الحفاظ على الآيات والأحاديث بنصّها الدقيق.
+                $ARABIC_SCHOLAR_DIRECTIVE
+                """.trimIndent()
+            )
+        }
+        val primary = Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            },
+            systemInstruction = sys
+        )
+        val fallback = Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            },
+            systemInstruction = sys
+        )
+        val chatHistory = history.takeLast(6).map { (isUser, msg) ->
+            content(if (isUser) "user" else "model") { text(msg) }
+        }
+        val sb = StringBuilder()
+        runWithFallback(primary, fallback) { model ->
+            sb.clear()
+            model.startChat(history = chatHistory).sendMessageStream(question).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    sb.append(delta)
+                    emit(sb.toString())
+                }
+            }
+        }
+        if (sb.isBlank()) throw IllegalStateException("لم يصدر رد من المساعد.")
+    }
+
+    // 12. Contextual AI Coach for «الازدياد المعلوماتي» (Habit & Time Problem-Solving)
+    fun askGrowthCoachFollowUp(
+        question: String,
+        currentGoals: String,
+        prayers: List<PrayerTimeEntry>,
+        userName: String,
+        gender: UserGender
+    ): Flow<String> = flow {
+        val tone = if (gender == UserGender.MALE) "أخي الكريم $userName" else "أختي الكريمة $userName"
+        val prayersSummary = prayers.joinToString(" • ") { "${it.nameAr}: ${it.timeFormatted}" }
+        val sys = content {
+            text(
+                """
+                أنت مستشار التخطيط الإيماني وتنظيم الوقت والهمّة في قسم «الازدياد المعلوماتي».
+                تخاطب $tone بأسلوب عملي مشجّع ومشكول تشكيلاً عربياً واضحاً.
+                مواقيت اليوم الحالية: $prayersSummary.
+                أهداف اليوم الحالية: ${currentGoals.ifBlank { "لم تُحدد بعد" }}.
+                ساعد المستخدم على حل عقباته الواقعية (التسويف، الكسل عن الفجر، ضغط العمل والدراسة، التشتت، قلة الخشوع) بخطوات صغيرة مجرّبة ومثال عملي، واختم بسؤال متابعة إذا احتاج تفصيلاً.
+                $ARABIC_SCHOLAR_DIRECTIVE
+                """.trimIndent()
+            )
+        }
+        val primary = Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            },
+            systemInstruction = sys
+        )
+        val fallback = Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            },
+            systemInstruction = sys
+        )
+        val sb = StringBuilder()
+        runWithFallback(primary, fallback) { model ->
+            sb.clear()
+            model.generateContentStream(question).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    sb.append(delta)
+                    emit(sb.toString())
+                }
+            }
+        }
+        if (sb.isBlank()) throw IllegalStateException("لم يصدر رد من المستشار.")
+    }
+
+    // 13. Contextual AI Coach for «الصوت العذب» & «التسميع» (Tajweed / Voice Coaching Q&A)
+    fun askVoiceCoachFollowUp(
+        question: String,
+        surahName: String,
+        ayahNumber: Int,
+        lastFeedback: String,
+        userName: String,
+        gender: UserGender
+    ): Flow<String> = flow {
+        val tone = if (gender == UserGender.MALE) "أخي الكريم $userName" else "أختي الكريمة $userName"
+        val sys = content {
+            text(
+                """
+                أنت معلم التجويد والمقامات الصوتية وتحفيظ القرآن في تطبيق «الدين الإسلامي».
+                تخاطب $tone بوضوح وتشكيل عربي دقيق، مع حفظ الآيات القرآنية بنصّها العثماني الصحيح.
+                السياق: سورة $surahName، الآية $ayahNumber.
+                ${if (lastFeedback.isNotBlank()) "آخر تقييم للمستخدم:\n$lastFeedback\n" else ""}
+                اشرح كيف يحسّن القارئ أداءه عملياً (الغنة، المدود، القلقلة، التفخيم والترقيق، التحكم بالنفس، الوقف والابتداء، أو المقام الصوتي) مع مثال تطبيقي وتمرين صوتي قصير.
+                $ARABIC_SCHOLAR_DIRECTIVE
+                """.trimIndent()
+            )
+        }
+        val primary = Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            },
+            systemInstruction = sys
+        )
+        val fallback = Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            },
+            systemInstruction = sys
+        )
+        val sb = StringBuilder()
+        runWithFallback(primary, fallback) { model ->
+            sb.clear()
+            model.generateContentStream(question).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    sb.append(delta)
+                    emit(sb.toString())
+                }
+            }
+        }
+        if (sb.isBlank()) throw IllegalStateException("لم يصدر رد من معلم التجويد.")
     }
 }

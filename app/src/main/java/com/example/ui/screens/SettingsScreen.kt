@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -36,11 +38,14 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SettingsVoice
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -71,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
 import com.example.auth.GooglePlayHelper
@@ -79,7 +85,9 @@ import com.example.data.GitHubReleaseUpdate
 import com.example.data.GitHubUpdateManager
 import com.example.data.IslamicStaticCatalog
 import com.example.data.PrayerTimeCalculator
+import com.example.data.SoundEngine
 import com.example.data.UpdateCheckResult
+import com.example.data.VoiceAvailabilityReport
 import com.example.model.CityLocation
 import com.example.model.PrayerCalcMethod
 import com.example.model.QuranBookmark
@@ -87,6 +95,7 @@ import com.example.model.QuranFontStyle
 import com.example.model.SavedItem
 import com.example.model.UserGender
 import com.example.model.UserProfile
+import com.example.model.VoiceGenderMode
 import com.example.notifications.AdhanPermissionsHelper
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
@@ -104,12 +113,14 @@ import com.google.android.gms.location.LocationServices
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @SuppressLint("MissingPermission")
 @Composable
 fun SettingsScreen(
     profile: UserProfile?,
     savedItems: List<SavedItem>,
     bookmarks: List<QuranBookmark>,
+    soundEngine: SoundEngine? = null,
     googleSession: GoogleUserSession? = null,
     isAuthBusy: Boolean = false,
     authNotice: String? = null,
@@ -369,9 +380,14 @@ fun SettingsScreen(
                     onSpeakText = onSpeakText
                 )
 
-                // Identity & Gender
+                // Identity & Addressing Mode (strictly grammatical addressing, independent of TTS Voice)
                 RoyalCard {
-                    Text("البيانات الشخصية ونوع الصوت", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                    Text("البيانات الشخصية وصيغة المخاطبة", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                    Text(
+                        text = "يُستخدم هذا الخيار لصيغة الخطاب في التوجيه والشرح فقط (أخي / أختي)، ويمكنك تحديد صوت القارئ الآلي بشكل منفصل بالأسفل.",
+                        color = MutedSandText,
+                        fontSize = 11.5.sp
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = displayName,
@@ -403,6 +419,189 @@ fun SettingsScreen(
                                 ),
                                 modifier = Modifier.weight(1f)
                             )
+                        }
+                    }
+                }
+
+                // Explicit Independent TTS Voice Gender & Audio Controls
+                if (soundEngine != null) {
+                    val voiceMode by soundEngine.voiceGenderMode.collectAsStateWithLifecycle()
+                    val voiceReport by soundEngine.voiceAvailability.collectAsStateWithLifecycle()
+                    val speechRate by soundEngine.speechRate.collectAsStateWithLifecycle()
+                    val arabicVoices by soundEngine.availableArabicVoices.collectAsStateWithLifecycle()
+                    val selectedVoiceName by soundEngine.selectedVoiceName.collectAsStateWithLifecycle()
+                    var ttsLaunchMsg by remember { mutableStateOf<String?>(null) }
+
+                    RoyalCard(borderColor = RoyalGold) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text("صوت القارئ الآلي والاستماع", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                                Text(
+                                    text = "اختيار صريح ومستقل لصوت القراءة والشرح في وضع «استماع»",
+                                    color = MutedSandText,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            VoiceGenderMode.entries.forEach { mode ->
+                                val selected = voiceMode == mode
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) RoyalGold.copy(alpha = 0.24f) else OnyxSurface,
+                                    border = BorderStroke(if (selected) 1.6.dp else 1.dp, if (selected) BrightGold else DeepBronzeGold),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { soundEngine.setVoiceGenderMode(mode) }
+                                        .testTag("settings_voice_mode_${mode.name.lowercase()}")
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(
+                                            text = mode.labelAr,
+                                            color = if (selected) BrightGold else IvoryText,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = mode.descriptionAr,
+                                            color = MutedSandText,
+                                            fontSize = 11.sp,
+                                            lineHeight = 16.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        // Honest Device Voice Capability Notice
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (voiceReport.activeVoiceMatchesRequestedGender) EmeraldCardElevated else OnyxSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (voiceReport.activeVoiceMatchesRequestedGender) EmeraldBright else DeepBronzeGold
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = voiceReport.honestStatusAr,
+                                    color = SoftChampagne,
+                                    fontSize = 12.sp,
+                                    lineHeight = 19.sp
+                                )
+                                if (voiceReport.totalArabicVoices > 0) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "الأصوات العربية على الجهاز: ${voiceReport.totalArabicVoices} (رجولية محددة: ${voiceReport.maleVoiceNames.size} • نسائية محددة: ${voiceReport.femaleVoiceNames.size})",
+                                        color = MutedSandText,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "سرعة القراءة الصوتية: ${String.format(Locale.US, "%.2fx", speechRate)}",
+                            color = BrightGold,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Slider(
+                            value = speechRate,
+                            onValueChange = { soundEngine.setSpeechRate(it) },
+                            valueRange = 0.70f..1.35f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = BrightGold,
+                                activeTrackColor = RoyalGold,
+                                inactiveTrackColor = OnyxSurface
+                            ),
+                            modifier = Modifier.testTag("settings_tts_speed_slider")
+                        )
+
+                        if (arabicVoices.size > 1) {
+                            Text("الأصوات العربية المثبتة على جهازك:", color = SoftChampagne, fontSize = 12.sp)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (selectedVoiceName == null) RoyalGold.copy(alpha = 0.24f) else OnyxSurface,
+                                    border = BorderStroke(1.dp, if (selectedVoiceName == null) BrightGold else DeepBronzeGold),
+                                    modifier = Modifier.clickable { soundEngine.selectArabicVoice(null) }
+                                ) {
+                                    Text(
+                                        text = "تلقائي حسب النوع المختار",
+                                        color = if (selectedVoiceName == null) BrightGold else IvoryText,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                                arabicVoices.take(6).forEachIndexed { idx, vName ->
+                                    val chosen = selectedVoiceName == vName
+                                    val genderTag = SoundEngine.classifyVoiceNameGender(vName)?.labelAr ?: "عام"
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = if (chosen) RoyalGold.copy(alpha = 0.24f) else OnyxSurface,
+                                        border = BorderStroke(1.dp, if (chosen) BrightGold else DeepBronzeGold),
+                                        modifier = Modifier.clickable { soundEngine.selectArabicVoice(vName) }
+                                    ) {
+                                        Text(
+                                            text = "صوت ${idx + 1} ($genderTag)",
+                                            color = if (chosen) BrightGold else IvoryText,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Royal3DButton(
+                                text = "تجربة الصوت الآن",
+                                icon = Icons.Filled.VolumeUp,
+                                goldPrimary = true,
+                                testTag = "settings_test_tts_button",
+                                onClick = {
+                                    soundEngine.speakArabic(
+                                        "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ، أَهْلاً بِكَ فِي رَفِيقِ الدِّينِ الإِسْلَامِيِّ، هٰذِهِ تَجْرِبَةٌ لِنَبْرَةِ الصَّوْتِ الْمُخْتَارَةِ."
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Royal3DButton(
+                                text = "أصوات الجهاز",
+                                icon = Icons.Filled.SettingsVoice,
+                                goldPrimary = false,
+                                testTag = "settings_system_tts_button",
+                                onClick = {
+                                    try {
+                                        context.startActivity(soundEngine.buildInstallTtsDataIntent())
+                                    } catch (_: Exception) {
+                                        try {
+                                            context.startActivity(soundEngine.buildSystemTtsSettingsIntent())
+                                        } catch (_: Exception) {
+                                            ttsLaunchMsg = "يمكنك تنزيل الأصوات العربية من: إعدادات الهاتف ← إمكانية الوصول ← تحويل النص إلى كلام."
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(0.95f)
+                            )
+                        }
+                        if (ttsLaunchMsg != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(ttsLaunchMsg!!, color = MutedSandText, fontSize = 11.5.sp)
                         }
                     }
                 }

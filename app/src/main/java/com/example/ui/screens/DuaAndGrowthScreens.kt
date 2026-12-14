@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.NetworkStatus
 import com.example.data.IslamicStaticCatalog
 import com.example.data.PrayerTimeCalculator
 import com.example.data.SoundEngine
@@ -104,6 +105,7 @@ fun DuaScreen(
     soundEngine: SoundEngine,
     offlineSemanticResult: OfflineSemanticSearchResult? = null,
     gender: UserGender = UserGender.MALE,
+    networkStatus: NetworkStatus? = null,
     onFindDuas: (String) -> Unit,
     onRequestPreferredTimings: () -> Unit,
     onSpeakDua: (String) -> Unit,
@@ -236,6 +238,37 @@ fun DuaScreen(
                                     Text(voiceNotice.orEmpty(), color = SoftChampagne, fontSize = 11.5.sp)
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        "خايف ومضغوط نفسياً",
+                                        "رزقي ضيق ومحتاج فرج",
+                                        "عايز أنام مطمن",
+                                        "رايح امتحان أو شغل جديد"
+                                    ).forEach { chip ->
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = EmeraldDeep,
+                                            border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.72f)),
+                                            modifier = Modifier.clickable {
+                                                needInput = chip
+                                                onFindDuas(chip)
+                                            }
+                                        ) {
+                                            Text(
+                                                text = chip,
+                                                color = BrightGold,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
                                 AiDeliveryModeSelector(
                                     selectedMode = aiMode,
                                     onSelectMode = { aiMode = it }
@@ -252,6 +285,11 @@ fun DuaScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
+                        }
+                    }
+                    if (networkStatus != null) {
+                        item {
+                            ConnectivityNoticeBanner(networkStatus = networkStatus)
                         }
                     }
                 } else {
@@ -628,6 +666,7 @@ private fun DuaOrnateCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DailyGrowthScreen(
     city: String,
@@ -638,15 +677,19 @@ fun DailyGrowthScreen(
     savedSchedules: List<DailySchedule>,
     soundEngine: SoundEngine? = null,
     gender: UserGender = UserGender.MALE,
+    growthCoachState: AiTaskState<String> = AiTaskState.Idle,
+    networkStatus: NetworkStatus? = null,
     onStartPlanning: (String) -> Unit,
     onBuildSchedule: (String) -> Unit,
     onSaveSchedule: (String, String, List<String>) -> Unit,
+    onAskGrowthCoach: (question: String, goalsSummary: String) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     onOpenSettings: () -> Unit = {}
 ) {
     var activeTab by remember { mutableIntStateOf(0) } // 0 = خطة اليوم, 1 = الجداول المحفوظة
     var aiMode by remember { mutableStateOf(AiDeliveryMode.READ) }
     var goalsInput by remember { mutableStateOf("") }
+    var coachQuestionInput by remember { mutableStateOf("") }
     val answersMap = remember { mutableStateMapOf<Int, String>() }
     val todayKey = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
     val nextPrayer = remember(prayers) { prayers.firstOrNull { it.isNext } ?: prayers.firstOrNull() }
@@ -1052,6 +1095,125 @@ fun DailyGrowthScreen(
                         }
                     }
                     AiTaskState.Idle -> Unit
+                }
+
+                if (activeTab == 0) {
+                    if (networkStatus != null) {
+                        item {
+                            ConnectivityNoticeBanner(networkStatus = networkStatus)
+                        }
+                    }
+                    item {
+                        RoyalCard(
+                            borderColor = RoyalGold,
+                            containerColor = EmeraldCardElevated.copy(alpha = 0.94f)
+                        ) {
+                            Text(
+                                text = "مستشار المواظبة وتجاوز العقبات",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    color = BrightGold,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "لو بتواجه فتور، تسويف، أو صعوبة في الالتزام مع ضغط اليوم — اسأل عن خطة عملية مناسبة لظروفك:",
+                                color = SoftChampagne,
+                                fontSize = 12.5.sp
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "بكسّل عن صلاة الفجر",
+                                    "عندى تسويف وتراكم شغل",
+                                    "مش بلحق ورد القرآن مع الشغل",
+                                    "حاسس بفتور وعايز أرجع"
+                                ).forEach { chip ->
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = EmeraldDeep,
+                                        border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.78f)),
+                                        modifier = Modifier.clickable {
+                                            coachQuestionInput = chip
+                                            onAskGrowthCoach(chip, goalsInput)
+                                        }
+                                    ) {
+                                        Text(
+                                            text = chip,
+                                            color = BrightGold,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = coachQuestionInput,
+                                onValueChange = { coachQuestionInput = it },
+                                placeholder = { Text("اكتب مشكلتك أو هدفك بالتفصيل (بالفصحى أو العامية)...", color = MutedSandText) },
+                                minLines = 2,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("growth_coach_input"),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = BrightGold,
+                                    unfocusedBorderColor = DeepBronzeGold,
+                                    focusedTextColor = IvoryText,
+                                    unfocusedTextColor = IvoryText
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            when (growthCoachState) {
+                                AiTaskState.Loading -> {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text("جارٍ إعداد نصيحة عملية مرتبة...", color = BrightGold, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                else -> {
+                                    Royal3DButton(
+                                        text = "احصل على خطة علاج عملية",
+                                        icon = Icons.Filled.CheckCircle,
+                                        goldPrimary = false,
+                                        testTag = "growth_coach_send",
+                                        onClick = {
+                                            val q = coachQuestionInput.trim().ifEmpty { "كيف أثبت على وردي اليومي وسط زحمة العمل؟" }
+                                            onAskGrowthCoach(q, goalsInput)
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                            if (growthCoachState is AiTaskState.Error) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(growthCoachState.message, color = SoftChampagne, fontSize = 12.5.sp, lineHeight = 20.sp)
+                            } else if (growthCoachState is AiTaskState.Success) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                if (soundEngine != null) {
+                                    AiAdaptiveResponseView(
+                                        responseKey = "growth_coach_${growthCoachState.data.hashCode()}",
+                                        fullText = growthCoachState.data,
+                                        mode = aiMode,
+                                        soundEngine = soundEngine,
+                                        gender = gender
+                                    )
+                                } else {
+                                    StructuredArabicReadingView(fullText = growthCoachState.data)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (activeTab == 1) {

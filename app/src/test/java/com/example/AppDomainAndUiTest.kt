@@ -23,12 +23,16 @@ import android.app.AlarmManager
 import android.content.ComponentName
 import android.content.Intent
 import com.example.auth.GooglePlayHelper
+import com.example.core.AiErrorCategory
+import com.example.core.AiErrorClassifier
 import com.example.model.ObligatoryPrayerGuide
+import com.example.model.VoiceGenderMode
 import com.example.notifications.AdhanAlertActivity
 import com.example.notifications.AdhanPlaybackService
 import com.example.notifications.BootCompletedReceiver
 import com.example.notifications.PrayerAlarmReceiver
 import com.example.notifications.PrayerReminderScheduler
+import com.example.ui.screens.parseArabicReadingSections
 import com.example.viewmodel.MainUserViewModel
 import com.example.model.UserGender
 import com.example.model.UserProfile
@@ -42,6 +46,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -589,5 +595,105 @@ class AppDomainAndUiTest {
         val (marketUri, webUri) = GooglePlayHelper.buildAppPlayStoreUris(context.packageName)
         assertEquals("market://details?id=${context.packageName}", marketUri.toString())
         assertEquals("https://play.google.com/store/apps/details?id=${context.packageName}", webUri.toString())
+    }
+
+    @Test
+    fun `ai error classifier distinguishes app check and server errors from true offline state`() {
+        val appCheckErr = IllegalStateException("Firebase App Check token is invalid (403 Forbidden)")
+        val assessedAppCheck = AiErrorClassifier.classify(
+            error = appCheckErr,
+            networkConnected = true,
+            fallbackArabic = "خطأ عام"
+        )
+        assertEquals(AiErrorCategory.APP_CHECK_OR_ATTESTATION, assessedAppCheck.category)
+        assertFalse(assessedAppCheck.isInternetIssue)
+        assertTrue(assessedAppCheck.userMessageAr.contains("الإنترنت متصل"))
+        assertTrue(assessedAppCheck.userMessageAr.contains("App Check"))
+
+        val timeoutAssessed = AiErrorClassifier.classify(
+            error = SocketTimeoutException("Read timed out"),
+            networkConnected = true,
+            fallbackArabic = "خطأ عام"
+        )
+        assertEquals(AiErrorCategory.TIMEOUT, timeoutAssessed.category)
+        assertFalse(timeoutAssessed.isInternetIssue)
+
+        val quotaAssessed = AiErrorClassifier.classify(
+            error = RuntimeException("HTTP 429 RESOURCE_EXHAUSTED"),
+            networkConnected = true,
+            fallbackArabic = "خطأ عام"
+        )
+        assertEquals(AiErrorCategory.QUOTA_OR_OVERLOADED, quotaAssessed.category)
+        assertFalse(quotaAssessed.isInternetIssue)
+
+        val offlineAssessed = AiErrorClassifier.classify(
+            error = UnknownHostException("Unable to resolve host"),
+            networkConnected = false,
+            fallbackArabic = "خطأ عام"
+        )
+        assertEquals(AiErrorCategory.OFFLINE, offlineAssessed.category)
+        assertTrue(offlineAssessed.isInternetIssue)
+    }
+
+    @Test
+    fun `explicit voice gender mode persists independently of user profile gender and reports honest availability`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val soundEngine = SoundEngine(context)
+        try {
+            soundEngine.setVoiceGenderMode(VoiceGenderMode.FEMALE)
+            assertEquals(VoiceGenderMode.FEMALE, soundEngine.voiceGenderMode.value)
+
+            // Compatibility speakArabic(text, UserGender.MALE) must NEVER overwrite explicit FEMALE mode
+            soundEngine.speakArabic("بِسْمِ اللَّهِ", UserGender.MALE)
+            assertEquals(VoiceGenderMode.FEMALE, soundEngine.voiceGenderMode.value)
+
+            soundEngine.setVoiceGenderMode(VoiceGenderMode.MALE)
+            assertEquals(VoiceGenderMode.MALE, soundEngine.voiceGenderMode.value)
+        } finally {
+            soundEngine.release()
+        }
+
+        // Honest availability reporting checks
+        val missingFemaleMsg = SoundEngine.evaluateAvailabilityMessage(
+            mode = VoiceGenderMode.FEMALE,
+            total = 2,
+            maleCount = 2,
+            femaleCount = 0,
+            matched = false,
+            ttsReady = true
+        )
+        assertTrue(missingFemaleMsg.contains("لا يتضمن صوتاً نسائياً"))
+        assertTrue(missingFemaleMsg.contains("تعديل الطبقة"))
+
+        val matchedMaleMsg = SoundEngine.evaluateAvailabilityMessage(
+            mode = VoiceGenderMode.MALE,
+            total = 2,
+            maleCount = 1,
+            femaleCount = 1,
+            matched = true,
+            ttsReady = true
+        )
+        assertTrue(matchedMaleMsg.contains("صوت رجولي"))
+
+        // Presentation segments preserve readable chunks
+        val segments = SoundEngine.splitIntoPresentationSegments(
+            "الحمد لله رب العالمين. الصلاة عماد الدين وأول ما يُحاسب عليه العبد يوم القيامة! فاحرص عليها في وقتها."
+        )
+        assertTrue(segments.size >= 2)
+    }
+
+    @Test
+    fun `structured arabic reading parser preserves verbatim quran and sections cleanly`() {
+        val sample = """
+            📌 الخلاصة: مَنْ نَامَ عَنِ الصَّلَاةِ أَوْ نَسِيَهَا فَلْيُصَلِّهَا إِذَا ذَكَرَهَا.
+            📖 الدليل الشرعي: قَالَ تَعَالَى: ﴿أَقِمِ الصَّلَاةَ لِذِكْرِي﴾. وَقَالَ ﷺ: «مَنْ نَسِيَ صَلَاةً فَلْيُصَلِّ إِذَا ذَكَرَهَا».
+            💡 مثال عملي: لو نمت عن الفجر واستيقظت الساعة السابعة، توضأ وصلِّ الفجر فوراً قبل بدء يومك.
+        """.trimIndent()
+        val sections = parseArabicReadingSections(sample)
+        assertEquals(3, sections.size)
+        assertTrue(sections[0].heading.contains("الخلاصة"))
+        assertTrue(sections[1].isEvidence)
+        assertTrue(sections[1].bodyLines.joinToString(" ").contains("﴿أَقِمِ الصَّلَاةَ لِذِكْرِي﴾"))
+        assertTrue(sections[2].isPractical)
     }
 }
