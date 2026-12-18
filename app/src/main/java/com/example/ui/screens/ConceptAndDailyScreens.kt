@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -99,6 +100,7 @@ fun ConceptCorrectionScreen(
     var habitInput by remember { mutableStateOf("") }
     var voiceNotice by remember { mutableStateOf<String?>(null) }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var librarySearch by remember { mutableStateOf("") }
     var conceptsRevealed by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
@@ -125,9 +127,16 @@ fun ConceptCorrectionScreen(
     val categories = remember {
         IslamicStaticCatalog.conceptCorrections.map { it.categoryAr }.distinct()
     }
-    val visibleItems = remember(selectedCategory) {
+    val visibleItems = remember(selectedCategory, librarySearch) {
         val all = IslamicStaticCatalog.conceptCorrections
-        if (selectedCategory == null) all else all.filter { it.categoryAr == selectedCategory }
+        val byCat = if (selectedCategory == null) all else all.filter { it.categoryAr == selectedCategory }
+        val q = librarySearch.trim()
+        if (q.isEmpty()) byCat else byCat.filter {
+            it.commonMistake.contains(q) ||
+                it.correctConcept.contains(q) ||
+                it.evidence.contains(q) ||
+                it.categoryAr.contains(q)
+        }
     }
     var highlightedItem by remember(conceptCheckState) {
         mutableStateOf(
@@ -166,7 +175,7 @@ fun ConceptCorrectionScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf("فحص مفهوم" to 0, "مكتبة المفاهيم" to 1).forEach { (label, idx) ->
+                        listOf("فحص مفهوم" to 0, "مكتبة المفاهيم (${IslamicStaticCatalog.conceptCorrections.size})" to 1).forEach { (label, idx) ->
                             val selected = activeTab == idx
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -191,15 +200,6 @@ fun ConceptCorrectionScreen(
                 }
 
                 if (activeTab == 0) {
-                    item {
-                        ZoomableIllustrationCard(
-                            drawableRes = R.drawable.img_illust_concept_balance_1797073694569,
-                            title = "ميزان الحق والدليل الشرعي",
-                            caption = "قسم هادئ لفحص المفاهيم والعادات الشائعة ومقارنتها بالدليل الشرعي الصحيح عند رغبتك.",
-                            accentColor = BrightGold
-                        )
-                    }
-
                     // Ornate Wide Emerald Card #1: Interactive Concept Checker + Voice Input
                     item {
                         RoyalCard(borderColor = BrightGold) {
@@ -236,11 +236,6 @@ fun ConceptCorrectionScreen(
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(voiceNotice.orEmpty(), color = SoftChampagne, fontSize = 12.sp)
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            AiDeliveryModeSelector(
-                                selectedMode = aiMode,
-                                onSelectMode = { aiMode = it }
-                            )
                             Spacer(modifier = Modifier.height(10.dp))
                             Royal3DButton(
                                 text = if (habitInput.isNotBlank()) "صحح لي هذا المفهوم" else "صحح لي مفهومًا",
@@ -346,24 +341,46 @@ fun ConceptCorrectionScreen(
                     }
                 } else {
                     item {
+                        OutlinedTextField(
+                            value = librarySearch,
+                            onValueChange = { librarySearch = it },
+                            label = { Text("ابحث في المفاهيم والأدلة...") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = BrightGold) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("concept_library_search"),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = BrightGold,
+                                unfocusedBorderColor = DeepBronzeGold,
+                                focusedTextColor = IvoryText,
+                                unfocusedTextColor = IvoryText,
+                                focusedLabelColor = BrightGold,
+                                unfocusedLabelColor = SoftChampagne
+                            )
+                        )
+                    }
+                    item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             item {
                                 Surface(
                                     shape = RoundedCornerShape(50),
                                     color = if (selectedCategory == null) RoyalGold else EmeraldSurface,
                                     border = BorderStroke(1.dp, BrightGold),
-                                    modifier = Modifier.clickable { selectedCategory = null }
+                                    modifier = Modifier
+                                        .clickable { selectedCategory = null }
+                                        .testTag("concept_cat_all")
                                 ) {
                                     Text(
-                                        text = "الكل",
+                                        text = "الكل (${IslamicStaticCatalog.conceptCorrections.size})",
                                         color = if (selectedCategory == null) EmeraldDeep else SoftChampagne,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                                     )
                                 }
                             }
-                            items(categories) { cat ->
+                            items(categories, key = { it }) { cat ->
                                 val isSel = selectedCategory == cat
                                 Surface(
                                     shape = RoundedCornerShape(50),
@@ -376,14 +393,26 @@ fun ConceptCorrectionScreen(
                                         color = if (isSel) EmeraldDeep else SoftChampagne,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                                     )
                                 }
                             }
                         }
                     }
+                    if (visibleItems.isEmpty()) {
+                        item {
+                            RoyalCard(borderColor = DeepBronzeGold) {
+                                Text(
+                                    text = "لا توجد مفاهيم مطابقة لبحثك. جرّب كلمة أخرى أو اختر «الكل».",
+                                    color = SoftChampagne,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
 
-                    items(visibleItems) { item ->
+                    items(visibleItems, key = { it.id }) { item ->
                         ConceptCorrectionCard(
                             item = item,
                             highlightNew = item.id == highlightedItem.id,
@@ -548,15 +577,6 @@ fun DailyInfoScreen(
                 contentPadding = PaddingValues(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item {
-                    ZoomableIllustrationCard(
-                        drawableRes = R.drawable.img_illust_daily_reflection_1797073696050,
-                        title = "ثمرة المعلومة في العمل والعبادة",
-                        caption = "ابدأ يومك بمعلومة إيمانية موثقة هادئة ثم طبقها في عبادتك دون إرباك أو تزاحم.",
-                        accentColor = BrightGold
-                    )
-                }
-
                 // Top Calendar Hero Emerald Gold-Bordered Card (Calm Initial View)
                 item {
                     RoyalCard(
@@ -594,11 +614,6 @@ fun DailyInfoScreen(
                                     Text("التجديد التلقائي ١٢:٠٠ ص • $midnightCountdown", color = SoftChampagne, fontSize = 12.sp)
                                 }
                             }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            AiDeliveryModeSelector(
-                                selectedMode = aiMode,
-                                onSelectMode = { aiMode = it }
-                            )
                             Spacer(modifier = Modifier.height(10.dp))
                             if (!factsRevealed) {
                                 Royal3DButton(
@@ -721,23 +736,6 @@ fun DailyInfoScreen(
                                 onClick = { onSaveFact(fact) },
                                 modifier = Modifier.fillMaxWidth()
                             )
-                        }
-                    }
-
-                    if (facts.isNotEmpty()) {
-                        item {
-                            val combinedSpeech = facts.joinToString(" ") { "${it.title}: ${it.explanation}. الدليل: ${it.evidence}." }
-                            RoyalCard(borderColor = RoyalGold) {
-                                Text("الاستعراض الصوتي لمعلومات اليوم", color = BrightGold, fontWeight = FontWeight.Bold)
-                                Spacer(modifier = Modifier.height(6.dp))
-                                AiAdaptiveResponseView(
-                                    responseKey = "daily_${dateKey}_${facts.size}",
-                                    fullText = combinedSpeech,
-                                    mode = aiMode,
-                                    soundEngine = soundEngine,
-                                    gender = gender
-                                )
-                            }
                         }
                     }
 

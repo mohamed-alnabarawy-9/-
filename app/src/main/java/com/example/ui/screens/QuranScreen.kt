@@ -41,18 +41,23 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ColorLens
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Mosque
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -86,8 +91,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
@@ -105,9 +112,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.IslamicStaticCatalog
+import com.example.data.OfflineStorageManager
+import com.example.data.QuranDownloadPhase
+import com.example.data.QuranNetworkRepository
+import com.example.data.QuranOfflineDownloadManager
 import com.example.data.QuranPlaybackStatus
 import com.example.data.QuranTajweedAnnotator
 import com.example.data.TajweedRuleType
+import com.example.model.TafsirEntry
 import com.example.model.HighlightColor
 import com.example.model.QuranAyah
 import com.example.model.QuranBookmark
@@ -255,9 +267,33 @@ fun QuranScreen(
     var showTajweedLegendSheet by remember { mutableStateOf(false) }
     var showRangeSheet by remember { mutableStateOf(false) }
     var activeSelectedAyah by remember { mutableStateOf<QuranAyah?>(null) }
+    var tafsirAyah by remember { mutableStateOf<QuranAyah?>(null) }
+    var tafsirEntries by remember { mutableStateOf<List<TafsirEntry>>(emptyList()) }
+    var isTafsirLoading by remember { mutableStateOf(false) }
+    var tafsirIsOfflineNotice by remember { mutableStateOf(false) }
     var paperTheme by remember { mutableStateOf(MushafPaperTheme.VINTAGE_PARCHMENT) }
     var continuousScrollMode by remember { mutableStateOf(false) }
     var showFullSurahVideoEdit by remember { mutableStateOf(false) }
+    val quranContext = LocalContext.current
+    val downloadState by QuranOfflineDownloadManager.downloadState.collectAsStateWithLifecycle()
+    val downloadedSummaries by QuranOfflineDownloadManager.downloadedSummaries.collectAsStateWithLifecycle()
+    var showLargeDownloadConfirm by remember { mutableStateOf(false) }
+    var showDeleteSurahAudioConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(tafsirAyah?.surahNumber) {
+        val target = tafsirAyah ?: return@LaunchedEffect
+        isTafsirLoading = true
+        try {
+            val (entries, isLive) = QuranNetworkRepository.getSurahTafsir(target.surahNumber)
+            tafsirEntries = entries
+            tafsirIsOfflineNotice = !isLive
+        } catch (_: Exception) {
+            tafsirEntries = emptyList()
+            tafsirIsOfflineNotice = true
+        } finally {
+            isTafsirLoading = false
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -579,12 +615,13 @@ fun QuranScreen(
                     }
                 }
                 Royal3DButton(
-                    text = "مشاهدة التفسير المرئي للآية",
-                    icon = Icons.Filled.AutoAwesome,
+                    text = "قراءة التفسير الميسّر للآية",
+                    icon = Icons.AutoMirrored.Filled.MenuBook,
                     goldPrimary = true,
+                    testTag = "quran_written_tafsir_button",
                     onClick = {
+                        tafsirAyah = targetAyah
                         activeSelectedAyah = null
-                        onOpenVisualTafsirForAyah(targetAyah)
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -607,6 +644,88 @@ fun QuranScreen(
                 ) {
                     Text("إزالة العلامة عن هذه الآية", color = MutedSandText)
                 }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+        }
+    }
+
+    // ---- Written Tafsir (التفسير الميسّر) Inline Sheet ----
+    val activeTafsirAyah = tafsirAyah
+    if (activeTafsirAyah != null) {
+        val matchedTafsir = remember(tafsirEntries, activeTafsirAyah.ayahNumber) {
+            tafsirEntries.firstOrNull { it.ayahNumber == activeTafsirAyah.ayahNumber }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { tafsirAyah = null },
+            containerColor = EmeraldDeep,
+            contentColor = IvoryText
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "التفسير الميسّر — سورة ${activeTafsirAyah.surahName} (${QuranTajweedAnnotator.toArabicIndicDigits(activeTafsirAyah.ayahNumber)})",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = BrightGold
+                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = EmeraldSurface,
+                    border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = activeTafsirAyah.text,
+                        fontFamily = AmiriQuranFontFamily,
+                        fontSize = 20.sp,
+                        lineHeight = 36.sp,
+                        color = SoftChampagne,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+                if (isTafsirLoading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    ) {
+                        CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
+                        Text("جارٍ جلب التفسير الميسّر للآية...", color = SoftChampagne)
+                    }
+                } else if (matchedTafsir != null) {
+                    Text(
+                        text = matchedTafsir.tafsirText,
+                        color = IvoryText,
+                        fontSize = 16.sp,
+                        lineHeight = 27.sp
+                    )
+                    Text(
+                        text = if (tafsirIsOfflineNotice) {
+                            "المصدر: ${matchedTafsir.sourceAr} (نسخة محفوظة محلياً)"
+                        } else {
+                            "المصدر: ${matchedTafsir.sourceAr}"
+                        },
+                        color = MutedSandText,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    Text(
+                        text = "تعذّر جلب تفسير هذه الآية حالياً. تحقق من اتصال الإنترنت ثم أعد المحاولة.",
+                        color = SoftChampagne,
+                        fontSize = 14.sp,
+                        lineHeight = 22.sp
+                    )
+                }
+                Royal3DButton(
+                    text = "إغلاق التفسير",
+                    goldPrimary = false,
+                    onClick = { tafsirAyah = null },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Spacer(modifier = Modifier.height(10.dp))
             }
         }
@@ -782,6 +901,157 @@ fun QuranScreen(
                     }
                 }
 
+                // Offline Surah Audio Download Card (per-reciter, resume-safe, budget-aware)
+                val existingSummary = remember(downloadedSummaries, currentReciter.id, currentSurahMeta.number) {
+                    downloadedSummaries.firstOrNull {
+                        it.reciterId == currentReciter.id && it.surahNumber == currentSurahMeta.number
+                    }
+                }
+                val estimatedBytes = remember(currentSurahMeta.ayahCount, currentReciter.id) {
+                    QuranOfflineDownloadManager.estimateSurahDownloadBytes(currentSurahMeta.ayahCount, currentReciter)
+                }
+                val isDownloadingThisSurah = downloadState.reciterId == currentReciter.id &&
+                    downloadState.surahNumber == currentSurahMeta.number &&
+                    (downloadState.phase == QuranDownloadPhase.DOWNLOADING ||
+                        downloadState.phase == QuranDownloadPhase.PAUSED ||
+                        downloadState.phase == QuranDownloadPhase.ERROR)
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = EmeraldSurface,
+                    border = BorderStroke(1.dp, DeepBronzeGold.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quran_offline_download_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CloudDownload,
+                                    contentDescription = null,
+                                    tint = BrightGold,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "تنزيل السورة للاستماع دون إنترنت",
+                                        color = BrightGold,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        text = "سورة ${currentSurahMeta.nameAr} • ${currentReciter.nameAr} • الحجم التقريبي: ${OfflineStorageManager.formatBytesAr(estimatedBytes)}",
+                                        color = SoftChampagne,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                            if (existingSummary != null) {
+                                IconButton(
+                                    onClick = { showDeleteSurahAudioConfirm = true },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("quran_delete_offline_surah_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = "حذف تنزيل السورة",
+                                        tint = MushafCrimsonRed,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (existingSummary != null && !isDownloadingThisSurah) {
+                            Text(
+                                text = if (existingSummary.isComplete) {
+                                    "محمّلة بالكامل (${existingSummary.downloadedAyahCount} آية • ${OfflineStorageManager.formatBytesAr(existingSummary.totalBytes)}) — تعمل دون إنترنت."
+                                } else {
+                                    "محمّل جزء منها (${existingSummary.downloadedAyahCount} من ${existingSummary.expectedAyahCount} آية • ${OfflineStorageManager.formatBytesAr(existingSummary.totalBytes)})."
+                                },
+                                color = BrightGold,
+                                fontSize = 11.5.sp
+                            )
+                        }
+
+                        if (isDownloadingThisSurah) {
+                            LinearProgressIndicator(
+                                progress = { downloadState.progress },
+                                color = BrightGold,
+                                trackColor = EmeraldDeep,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                            Text(
+                                text = downloadState.messageAr.ifBlank {
+                                    "${downloadState.completedAyahs} من ${downloadState.totalAyahs} آية"
+                                },
+                                color = if (downloadState.phase == QuranDownloadPhase.ERROR) MushafCrimsonRed else SoftChampagne,
+                                fontSize = 11.5.sp
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (downloadState.phase == QuranDownloadPhase.DOWNLOADING) {
+                                    Royal3DButton(
+                                        text = "إيقاف مؤقت",
+                                        icon = Icons.Filled.Pause,
+                                        goldPrimary = false,
+                                        onClick = { QuranOfflineDownloadManager.pauseDownload() },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else {
+                                    Royal3DButton(
+                                        text = "استئناف",
+                                        icon = Icons.Filled.PlayArrow,
+                                        goldPrimary = true,
+                                        onClick = { QuranOfflineDownloadManager.resumeDownload(quranContext) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { QuranOfflineDownloadManager.cancelDownload() },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("إلغاء", color = MushafCrimsonRed, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        } else if (existingSummary?.isComplete != true) {
+                            Royal3DButton(
+                                text = if (existingSummary != null) "استكمال تنزيل السورة" else "تنزيل سورة ${currentSurahMeta.nameAr}",
+                                icon = Icons.Filled.CloudDownload,
+                                goldPrimary = false,
+                                onClick = {
+                                    if (QuranOfflineDownloadManager.isLargeDownload(currentSurahMeta.ayahCount, currentReciter)) {
+                                        showLargeDownloadConfirm = true
+                                    } else {
+                                        QuranOfflineDownloadManager.startDownload(quranContext, currentReciter, currentSurahMeta.number)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("quran_download_surah_button")
+                            )
+                        }
+                    }
+                }
+
                 // Separate Immersive Listening Screen Launcher
                 Royal3DButton(
                     text = "سماع السورة كاملة (شاشة الاستماع المنفصلة)",
@@ -800,6 +1070,67 @@ fun QuranScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
         }
+    }
+
+    if (showLargeDownloadConfirm) {
+        val estBytes = QuranOfflineDownloadManager.estimateSurahDownloadBytes(currentSurahMeta.ayahCount, currentReciter)
+        AlertDialog(
+            onDismissRequest = { showLargeDownloadConfirm = false },
+            containerColor = EmeraldDeep,
+            title = { Text("تنبيه حجم التنزيل", color = BrightGold, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "حجم تنزيل سورة ${currentSurahMeta.nameAr} بصوت ${currentReciter.nameAr} يُقدّر بنحو ${OfflineStorageManager.formatBytesAr(estBytes)}. هل ترغب في بدء التنزيل الآن؟",
+                    color = IvoryText,
+                    lineHeight = 22.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLargeDownloadConfirm = false
+                        QuranOfflineDownloadManager.startDownload(quranContext, currentReciter, currentSurahMeta.number)
+                    }
+                ) {
+                    Text("بدء التنزيل", color = BrightGold, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLargeDownloadConfirm = false }) {
+                    Text("إلغاء", color = SoftChampagne)
+                }
+            }
+        )
+    }
+
+    if (showDeleteSurahAudioConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSurahAudioConfirm = false },
+            containerColor = EmeraldDeep,
+            title = { Text("حذف تلاوة السورة المحمّلة؟", color = BrightGold, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "سيتم حذف الملفات الصوتية المحلية لسورة ${currentSurahMeta.nameAr} بصوت ${currentReciter.nameAr} فقط، ولن يتأثر نص المصحف أو العلامات المرجعية.",
+                    color = IvoryText,
+                    lineHeight = 22.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteSurahAudioConfirm = false
+                        QuranOfflineDownloadManager.deleteSurahAudio(quranContext, currentReciter.id, currentSurahMeta.number)
+                    }
+                ) {
+                    Text("حذف", color = MushafCrimsonRed, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSurahAudioConfirm = false }) {
+                    Text("إلغاء", color = SoftChampagne)
+                }
+            }
+        )
     }
 
     // ---- Tajweed Rules Legend Sheet ----
@@ -1477,8 +1808,7 @@ private fun MushafParchmentPageContent(
                         pushStyle(
                             SpanStyle(
                                 color = baseColor,
-                                background = ayahHighlightBg,
-                                textDecoration = if (hlColor == HighlightColor.BLUE) TextDecoration.Underline else TextDecoration.None
+                                background = ayahHighlightBg
                             )
                         )
                         append(ayah.text)

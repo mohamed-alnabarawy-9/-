@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mosque
@@ -85,8 +86,6 @@ private val UPPER_PRIMARY_SHORTCUTS = listOf(
 )
 
 private val MIDDLE_PRACTICE_SHORTCUTS = listOf(
-    AppSection.VISUAL_TAFSIR,
-    AppSection.RECITATION_TEST,
     AppSection.VOICE_QUALITY,
     AppSection.DUA
 )
@@ -95,7 +94,7 @@ private val LOWER_KNOWLEDGE_SHORTCUTS = listOf(
     AppSection.HADITH,
     AppSection.CONCEPT_CORRECTION,
     AppSection.DAILY_INFO,
-    AppSection.DAILY_GROWTH
+    AppSection.ENCYCLOPEDIA
 )
 
 @Composable
@@ -313,7 +312,7 @@ fun HomeDashboardScreen(
             // Thin Ornate Gold Divider 2
             item {
                 HomeGoldSectionDivider(
-                    label = "العلم والتزكية وتنظيم اليوم",
+                    label = "العلم والموسوعة وتصحيح المفاهيم",
                     modifier = Modifier.testTag("home_divider_2")
                 )
             }
@@ -460,4 +459,5 @@ private fun sectionIcon(section: AppSection): ImageVector = when (section) {
     AppSection.PRAYERS -> Icons.Filled.Mosque
     AppSection.VOICE_QUALITY -> Icons.Filled.Headphones
     AppSection.RECITATION_TEST -> Icons.Filled.Mic
+    AppSection.ENCYCLOPEDIA -> Icons.Filled.LibraryBooks
 }

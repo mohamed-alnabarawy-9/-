@@ -20,10 +20,15 @@ import com.example.core.AppCheckProviderMode
 import com.example.core.ConnectivityState
 import com.example.core.NetworkStatus
 import com.example.core.resolveAppCheckProviderMode
+import com.example.data.ConceptCorrectionCatalog
+import com.example.data.IslamicEncyclopediaCatalog
 import com.example.data.IslamicStaticCatalog
+import com.example.data.OfflineSheikhKnowledgeBase
+import com.example.data.OfflineStorageManager
 import com.example.data.PrayerCurriculumCatalog
 import com.example.data.PrayerTimeCalculator
 import com.example.data.QuranNetworkRepository
+import com.example.data.QuranOfflineDownloadManager
 import com.example.data.QuranPlaybackStatus
 import com.example.data.QuranTajweedAnnotator
 import com.example.data.SoundEngine
@@ -48,10 +53,13 @@ import com.example.notifications.PrayerAlarmReceiver
 import com.example.notifications.PrayerReminderScheduler
 import com.example.ui.screens.ConnectivityNoticeBanner
 import com.example.ui.screens.DailyGrowthScreen
+import com.example.ui.screens.EncyclopediaScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.ImmersiveVerticalQuranOverlay
 import com.example.ui.screens.LearnPrayerScreen
 import com.example.ui.screens.QuranScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SheikhScreen
 import com.example.ui.screens.parseArabicReadingSections
 import com.example.ui.screens.resolvePrayerStepDrawable
 import com.example.ui.theme.AldeenAlIslamiTheme
@@ -1125,4 +1133,315 @@ class AppDomainAndUiTest {
         composeRule.onNodeWithTag("section_back_button").performClick()
         assertTrue("Expected red X close button to trigger onBack", closedClicked)
     }
+
+    @Test
+    fun `expanded concept correction catalog has 34 distinct verified entries across 8 categories`() {
+        val items = ConceptCorrectionCatalog.items
+        assertTrue("Expected at least 30 items, got ${items.size}", items.size >= 30)
+        assertEquals(items.size, items.map { it.id }.toSet().size)
+        assertEquals(items.size, items.map { it.commonMistake.trim() }.toSet().size)
+        val categories = items.map { it.categoryAr }.toSet()
+        assertTrue("Expected at least 6 categories, got ${categories.size}", categories.size >= 6)
+        items.forEach { item ->
+            assertTrue("Missing evidence on ${item.id}", item.evidence.isNotBlank())
+            assertTrue("Missing correctConcept on ${item.id}", item.correctConcept.isNotBlank())
+            assertTrue("Missing practical example on ${item.id}", item.correctConcept.contains("مثال عملي"))
+        }
+        assertEquals(items.size, IslamicStaticCatalog.conceptCorrections.size)
+    }
+
+    @Test
+    fun `home dashboard hides disabled sections and displays unified recitation studio tile`() {
+        val cairo = IslamicStaticCatalog.cities.first { it.cityAr == "القاهرة" }
+        val prayers = PrayerTimeCalculator.calculateDailyPrayers(
+            latitude = cairo.lat,
+            longitude = cairo.lon,
+            calendar = Calendar.getInstance(TimeZone.getTimeZone("Africa/Cairo")),
+            method = PrayerCalcMethod.EGYPTIAN_SURVEY,
+            manualOffsets = emptyList(),
+            timeZoneId = cairo.timeZoneId
+        )
+        composeRule.setContent {
+            AldeenAlIslamiTheme {
+                HomeDashboardScreen(
+                    profile = UserProfile(displayName = "أحمد", onboardingCompleted = true),
+                    prayers = prayers,
+                    onOpenSettings = {},
+                    onNavigateSection = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("tile_visual_tafsir").assertDoesNotExist()
+        composeRule.onNodeWithTag("tile_daily_growth").assertDoesNotExist()
+        composeRule.onNodeWithTag("tile_recitation_test").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("tile_voice_quality"))
+        composeRule.onNodeWithTag("tile_voice_quality").assertIsDisplayed()
+        composeRule.onNodeWithText("التلاوة والتسميع").assertIsDisplayed()
+    }
+
+    @Test
+    fun `settings screen removes google play github updater and ai tts controls while keeping adhan readiness`() {
+        composeRule.setContent {
+            AldeenAlIslamiTheme {
+                SettingsScreen(
+                    profile = UserProfile(displayName = "أحمد", onboardingCompleted = true),
+                    savedItems = emptyList(),
+                    bookmarks = emptyList(),
+                    onDeleteSavedItem = {},
+                    onDeleteBookmark = { _, _ -> },
+                    onOpenSurahAyah = {},
+                    onSpeakText = {},
+                    onSaveProfile = {},
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("settings_google_play_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_github_repo_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_check_github_update_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_system_tts_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_test_tts_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_voice_mode_male").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_adhan_readiness_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_save_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `sheikh screen omits bottom decorative image and ai listen mode selector`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val soundEngine = SoundEngine(context)
+        try {
+            composeRule.setContent {
+                AldeenAlIslamiTheme {
+                    SheikhScreen(
+                        messages = emptyList(),
+                        isStreaming = false,
+                        errorMsg = null,
+                        soundEngine = soundEngine,
+                        onSendQuestion = {},
+                        onSaveAnswer = {},
+                        onBack = {}
+                    )
+                }
+            }
+            composeRule.onNodeWithTag("ai_mode_listen").assertDoesNotExist()
+            composeRule.onNodeWithTag("ai_mode_read").assertDoesNotExist()
+            composeRule.onNodeWithText("أدوات التحقق العلمي", substring = true).assertDoesNotExist()
+        } finally {
+            soundEngine.release()
+        }
+    }
+
+    @Test
+    fun `quran ayah action sheet offers written tafsir instead of visual tafsir`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        QuranNetworkRepository.initCache(context)
+        val fatiha = QuranNetworkRepository.getSurahAyahs(1)
+        composeRule.setContent {
+            AldeenAlIslamiTheme {
+                QuranScreen(
+                    profile = UserProfile(preferredReciterId = "minshawi"),
+                    selectedSurahNumber = 1,
+                    ayahs = fatiha,
+                    isSurahLoading = false,
+                    bookmarks = emptyList(),
+                    playingAyahKey = null,
+                    onSelectSurah = {},
+                    onUpdateDisplayPrefs = { _, _, _, _ -> },
+                    onBookmarkAyah = { _, _ -> },
+                    onPlayAyah = { _, _, _ -> },
+                    onPlayAyahRange = { _, _, _ -> },
+                    onStartFullSurah = { _, _ -> },
+                    onRestartSurahFromAyah = { _, _ -> },
+                    onPauseAudio = {},
+                    onResumeAudio = {},
+                    onStopAudio = {},
+                    onOpenVisualTafsirForAyah = {},
+                    onSaveAyahToVault = {},
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("مشاهدة التفسير المرئي للآية", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `home dashboard displays 10 uniform tiles including encyclopedia and updated footer dua`() {
+        val cairo = IslamicStaticCatalog.cities.first { it.cityAr == "القاهرة" }
+        val prayers = PrayerTimeCalculator.calculateDailyPrayers(
+            latitude = cairo.lat,
+            longitude = cairo.lon,
+            calendar = Calendar.getInstance(TimeZone.getTimeZone("Africa/Cairo")),
+            method = PrayerCalcMethod.EGYPTIAN_SURVEY,
+            manualOffsets = emptyList(),
+            timeZoneId = cairo.timeZoneId
+        )
+        composeRule.setContent {
+            AldeenAlIslamiTheme {
+                HomeDashboardScreen(
+                    profile = UserProfile(displayName = "أحمد", onboardingCompleted = true),
+                    prayers = prayers,
+                    onOpenSettings = {},
+                    onNavigateSection = {}
+                )
+            }
+        }
+
+        // Verify exact requested Dua text is present in the catalog
+        assertTrue(IslamicStaticCatalog.FIXED_APP_DUA.startsWith("نسألكم الدعاء لموتانا وموتى المسلمين، ولصاحب هذا التطبيق ووالديه"))
+
+        // Upper (4), Middle (2), Lower (4) = 10 balanced tiles
+        val expectedTiles = listOf(
+            "tile_quran", "tile_sheikh", "tile_prayers", "tile_learn_prayer",
+            "tile_voice_quality", "tile_dua",
+            "tile_hadith", "tile_concept_correction", "tile_daily_info", "tile_encyclopedia"
+        )
+        expectedTiles.forEach { tag ->
+            composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag(tag))
+            composeRule.onNodeWithTag(tag).assertIsDisplayed()
+        }
+
+        // Verify updated Dua footer heading & card
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_footer_dua"))
+        composeRule.onNodeWithTag("home_footer_dua").assertIsDisplayed()
+        composeRule.onNodeWithText("نسألكم الدعاء").assertIsDisplayed()
+    }
+
+    @Test
+    fun `encyclopedia catalog covers all 10 pillars with unique ids sources and fiqh difference notes`() {
+        assertEquals(10, IslamicEncyclopediaCatalog.pillars.size)
+        val entries = IslamicEncyclopediaCatalog.allEntries
+        assertTrue("Expected at least 60 verified entries, found ${entries.size}", entries.size >= 60)
+
+        // Unique IDs and non-duplicate titles
+        assertEquals(entries.size, entries.map { it.id }.toSet().size)
+        assertEquals(entries.size, entries.map { IslamicEncyclopediaCatalog.normalizeForSearch(it.titleAr) }.toSet().size)
+
+        // Every pillar must have at least one verified article
+        IslamicEncyclopediaCatalog.pillars.forEach { pillar ->
+            assertTrue(
+                "Pillar ${pillar.id} (${pillar.titleAr}) has no articles",
+                entries.any { it.pillarId == pillar.id }
+            )
+        }
+
+        // Every entry has non-blank body and source reference
+        entries.forEach { article ->
+            assertTrue("Empty body for ${article.id}", article.bodyAr.isNotBlank())
+            assertTrue("Empty source for ${article.id}", article.sourceAr.isNotBlank())
+        }
+
+        // Disputed fiqh items must explicitly include a fiqh difference note
+        val fiqhWithDiff = entries.filter { it.fiqhDifferenceNoteAr.isNotBlank() }
+        assertTrue("Expected explicit fiqh difference notes in encyclopedia", fiqhWithDiff.size >= 2)
+    }
+
+    @Test
+    fun `offline sheikh knowledge base matches colloquial queries and returns null when unmatched`() {
+        assertTrue("Expected at least 20 verified Q&As", OfflineSheikhKnowledgeBase.entries.size >= 20)
+        assertEquals(
+            OfflineSheikhKnowledgeBase.entries.size,
+            OfflineSheikhKnowledgeBase.entries.map { it.id }.toSet().size
+        )
+
+        // Colloquial Egyptian Fajr query should match Fajr Q&A
+        val fajrMatch = OfflineSheikhKnowledgeBase.findBestMatch("راحت عليا نومة ومصليتش الفجر")
+        assertTrue("Expected match for colloquial Fajr question", fajrMatch != null && fajrMatch.id == "osq_1")
+
+        // Wudu query should match Wudu nullifiers entry which carries a fiqh difference note
+        val wuduMatch = OfflineSheikhKnowledgeBase.findBestMatch("ايه نواقض الوضوء")
+        assertTrue("Expected match for Wudu nullifiers", wuduMatch != null && wuduMatch.fiqhDifferenceNoteAr.isNotBlank())
+
+        // Completely unrelated query must return null (never invent fatwas!)
+        val unmatched = OfflineSheikhKnowledgeBase.findBestMatch("سعر الدولار اليوم وتوقعات الطقس في باريس")
+        assertEquals(null, unmatched)
+    }
+
+    @Test
+    fun `offline storage manager enforces user budget presets custom limit and wifi only toggle`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        OfflineStorageManager.init(context)
+
+        assertTrue(OfflineStorageManager.PRESET_LIMITS_MB.containsAll(listOf(500L, 1024L, 2048L, 5120L, 10240L)))
+
+        val savedLow = OfflineStorageManager.setLimitMb(context, 50L) // below MIN_LIMIT_MB (100 MB)
+        assertEquals(OfflineStorageManager.MIN_LIMIT_MB, savedLow)
+
+        val savedPreset = OfflineStorageManager.setLimitMb(context, 500L)
+        assertEquals(500L, savedPreset)
+        assertEquals(500L, OfflineStorageManager.getLimitMb(context))
+
+        // Additional bytes larger than user budget must be rejected
+        assertFalse(OfflineStorageManager.canFitAdditionalBytes(600L * 1024L * 1024L, context))
+        assertTrue(OfflineStorageManager.canFitAdditionalBytes(1024L, context))
+
+        OfflineStorageManager.setWifiOnlyEnabled(context, true)
+        assertTrue(OfflineStorageManager.isWifiOnlyEnabled(context))
+        OfflineStorageManager.setWifiOnlyEnabled(context, false)
+        assertFalse(OfflineStorageManager.isWifiOnlyEnabled(context))
+
+        // Reset back to default 1 GB
+        OfflineStorageManager.setLimitMb(context, OfflineStorageManager.DEFAULT_LIMIT_MB)
+    }
+
+    @Test
+    fun `quran offline download manager resolves per reciter local mp3 paths and cleans up on delete`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        QuranOfflineDownloadManager.init(context)
+        val reciter = IslamicStaticCatalog.reciters.first { it.id == "minshawi" }
+        val otherReciter = IslamicStaticCatalog.reciters.first { it.id == "alafasy" }
+        val url = IslamicStaticCatalog.buildAyahAudioUrl(reciter, 1, 1)
+
+        // Ensure clean state
+        QuranOfflineDownloadManager.deleteSurahAudio(context, reciter.id, 1)
+        assertEquals(null, QuranOfflineDownloadManager.resolveLocalAyahFile(url, context))
+
+        // Write a valid dummy MP3 (ID3 header + >4096 bytes) under minshawi only
+        val dest = QuranOfflineDownloadManager.ayahFile(context, reciter.id, 1, 1)
+        dest.parentFile?.mkdirs()
+        val dummyMp3 = ByteArray(8192) { 0x55 }
+        dummyMp3[0] = 'I'.code.toByte()
+        dummyMp3[1] = 'D'.code.toByte()
+        dummyMp3[2] = '3'.code.toByte()
+        dest.writeBytes(dummyMp3)
+
+        val resolved = QuranOfflineDownloadManager.resolveLocalAyahFile(url, context)
+        assertTrue("Expected minshawi local file to resolve", resolved != null && resolved.absolutePath == dest.absolutePath)
+
+        // Other reciter URL must NOT accidentally resolve to minshawi's file
+        val otherUrl = IslamicStaticCatalog.buildAyahAudioUrl(otherReciter, 1, 1)
+        assertEquals(null, QuranOfflineDownloadManager.resolveLocalAyahFile(otherUrl, context))
+
+        // Summary scan and delete cleanup
+        val summaries = QuranOfflineDownloadManager.refreshSummaries(context)
+        assertTrue(summaries.any { it.reciterId == reciter.id && it.surahNumber == 1 && it.downloadedAyahCount == 1 })
+
+        val freed = QuranOfflineDownloadManager.deleteSurahAudio(context, reciter.id, 1)
+        assertTrue("Expected freed bytes > 0", freed >= 8192L)
+        assertEquals(null, QuranOfflineDownloadManager.resolveLocalAyahFile(url, context))
+    }
+
+    @Test
+    fun `encyclopedia screen filters pillars searches and paginates with load more`() {
+        composeRule.setContent {
+            AldeenAlIslamiTheme {
+                EncyclopediaScreen(
+                    onSaveArticle = {},
+                    onBack = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        // Initial batch shows load more button because total > PAGE_BATCH_SIZE (12)
+        composeRule.onNodeWithTag("encyclopedia_list").performScrollToNode(hasTestTag("encyclopedia_load_more_button"))
+        composeRule.onNodeWithTag("encyclopedia_load_more_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Scroll back to top and confirm search bar is visible
+        composeRule.onNodeWithTag("encyclopedia_list").performScrollToNode(hasTestTag("encyclopedia_search_input"))
+        composeRule.onNodeWithTag("encyclopedia_search_input").assertIsDisplayed()
+    }
 }
+

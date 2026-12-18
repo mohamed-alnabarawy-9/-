@@ -130,7 +130,8 @@ class AiIslamicRepository {
             withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            throw lastError?.takeIf { !isTransientAiFailure(e) } ?: e
+            Log.e(TAG, "Fallback model $FALLBACK_MODEL failed after primary error: ${lastError?.message}", e)
+            throw e
         }
     }
 
@@ -921,9 +922,11 @@ class AiIslamicRepository {
             sb.clear()
             model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
         }
-        return sb.toString().ifBlank {
-            "يا $call، الصَّلَاةُ هِيَ الصِّلَةُ الوَثِيقَةُ بَيْنَ العَبْدِ وَرَبِّهِ، وَفِي كُلِّ رَكْعَةٍ مِنْهَا شِفَاءٌ لِلرُّوحِ وَطُمَأْنِينَةٌ لِلْقَلْبِ."
+        val resultText = sb.toString().trim()
+        if (resultText.isBlank()) {
+            throw IllegalStateException("لم يصدر رد من المساعد حول فوائد الصلاة.")
         }
+        return resultText
     }
 
     // 9. Surah Memorization / Recitation Test ("التسميع للشيخ")

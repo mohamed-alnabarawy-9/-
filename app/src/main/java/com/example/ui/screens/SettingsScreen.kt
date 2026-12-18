@@ -27,23 +27,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SettingsVoice
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -61,7 +53,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,17 +64,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.BuildConfig
-import com.example.R
-import com.example.auth.GooglePlayHelper
-import com.example.data.GitHubReleaseUpdate
-import com.example.data.GitHubUpdateManager
 import com.example.data.IslamicStaticCatalog
 import com.example.data.PrayerTimeCalculator
 import com.example.data.SoundEngine
-import com.example.data.UpdateCheckResult
-import com.example.data.VoiceAvailabilityReport
 import com.example.model.CityLocation
 import com.example.model.PrayerCalcMethod
 import com.example.model.QuranBookmark
@@ -91,14 +74,12 @@ import com.example.model.QuranFontStyle
 import com.example.model.SavedItem
 import com.example.model.UserGender
 import com.example.model.UserProfile
-import com.example.model.VoiceGenderMode
 import com.example.notifications.AdhanPermissionsHelper
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldCardElevated
-import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSandText
 import com.example.ui.theme.ObsidianBlack
@@ -106,36 +87,30 @@ import com.example.ui.theme.OnyxSurface
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.SoftChampagne
 import com.google.android.gms.location.LocationServices
-import kotlinx.coroutines.launch
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
 @SuppressLint("MissingPermission")
 @Composable
 fun SettingsScreen(
     profile: UserProfile?,
     savedItems: List<SavedItem>,
     bookmarks: List<QuranBookmark>,
-    soundEngine: SoundEngine? = null,
+    @Suppress("UNUSED_PARAMETER") soundEngine: SoundEngine? = null,
     onDeleteSavedItem: (String) -> Unit,
     onDeleteBookmark: (Int, Int) -> Unit,
     onOpenSurahAyah: (Int) -> Unit,
     onSpeakText: (String) -> Unit,
-    onPromptGitHubUpdate: (GitHubReleaseUpdate) -> Unit,
     onSaveProfile: (UserProfile) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
 
     var adhanStatus by remember { mutableStateOf(AdhanPermissionsHelper.checkStatus(context)) }
-    var playStatus by remember { mutableStateOf(GooglePlayHelper.playServicesStatusSummaryAr(context)) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 adhanStatus = AdhanPermissionsHelper.checkStatus(context)
-                playStatus = GooglePlayHelper.playServicesStatusSummaryAr(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -170,13 +145,6 @@ fun SettingsScreen(
     var fontStyle by remember(profile) { mutableStateOf(QuranFontStyle.fromRaw(profile?.quranFontStyle)) }
     var fontSizeSp by remember(profile) { mutableIntStateOf((profile?.quranFontSizeSp ?: 22L).toInt()) }
     var gpsMsg by remember { mutableStateOf<String?>(null) }
-
-    // GitHub Direct Update preferences
-    var repoSlug by remember { mutableStateOf(GitHubUpdateManager.getRepoSlug(context)) }
-    var autoCheckGitHub by remember { mutableStateOf(GitHubUpdateManager.isAutoCheckEnabled(context)) }
-    var isCheckingUpdate by remember { mutableStateOf(false) }
-    var updateStatusMsg by remember { mutableStateOf<String?>(null) }
-    var updateStatusError by remember { mutableStateOf(false) }
 
     val govFilters = remember {
         val egyptGovs = IslamicStaticCatalog.cities
@@ -246,8 +214,8 @@ fun SettingsScreen(
 
         Column(modifier = Modifier.fillMaxSize()) {
             DistinctSectionTopBar(
-                title = "إعدادات النبراوي",
-                subtitle = "الهوية والقراءة والمحفوظات والتحديثات",
+                title = "إعدادات التطبيق",
+                subtitle = "المواقيت والقراءة والتنبيهات والمحفوظات",
                 accentColor = BrightGold,
                 onBack = onBack
             )
@@ -267,14 +235,14 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "إعدادات النبراوي الشاملة",
+                                text = "إعدادات رفيق الدين الإسلامي",
                                 style = MaterialTheme.typography.headlineMedium.copy(
                                     fontFamily = AmiriFontFamily,
                                     color = BrightGold
                                 )
                             )
                             Text(
-                                text = "تخصيص كامل للهوية، المحافظات والمواقيت، والقراء والمحفوظات",
+                                text = "تخصيص المواقيت والأذان والقراءة والتنبيهات والمحفوظات",
                                 style = MaterialTheme.typography.bodyMedium.copy(color = SoftChampagne, fontSize = 12.sp)
                             )
                         }
@@ -291,11 +259,14 @@ fun SettingsScreen(
                     onSpeakText = onSpeakText
                 )
 
+                // Offline Storage Budget, Wi-Fi-Only Toggle & Downloaded Content Manager
+                OfflineStorageSettingsCard()
+
                 // Identity & Addressing Mode (strictly grammatical addressing, independent of TTS Voice)
                 RoyalCard {
                     Text("البيانات الشخصية وصيغة المخاطبة", style = MaterialTheme.typography.titleMedium, color = BrightGold)
                     Text(
-                        text = "يُستخدم هذا الخيار لصيغة الخطاب في التوجيه والشرح فقط (أخي / أختي)، ويمكنك تحديد صوت القارئ الآلي بشكل منفصل بالأسفل.",
+                        text = "يُستخدم هذا الخيار لصيغة الخطاب في التوجيه والشرح فقط (أخي / أختي).",
                         color = MutedSandText,
                         fontSize = 11.5.sp
                     )
@@ -330,189 +301,6 @@ fun SettingsScreen(
                                 ),
                                 modifier = Modifier.weight(1f)
                             )
-                        }
-                    }
-                }
-
-                // Explicit Independent TTS Voice Gender & Audio Controls
-                if (soundEngine != null) {
-                    val voiceMode by soundEngine.voiceGenderMode.collectAsStateWithLifecycle()
-                    val voiceReport by soundEngine.voiceAvailability.collectAsStateWithLifecycle()
-                    val speechRate by soundEngine.speechRate.collectAsStateWithLifecycle()
-                    val arabicVoices by soundEngine.availableArabicVoices.collectAsStateWithLifecycle()
-                    val selectedVoiceName by soundEngine.selectedVoiceName.collectAsStateWithLifecycle()
-                    var ttsLaunchMsg by remember { mutableStateOf<String?>(null) }
-
-                    RoyalCard(borderColor = RoyalGold) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text("صوت القارئ الآلي والاستماع", style = MaterialTheme.typography.titleMedium, color = BrightGold)
-                                Text(
-                                    text = "اختيار صريح ومستقل لصوت القراءة والشرح في وضع «استماع»",
-                                    color = MutedSandText,
-                                    fontSize = 11.5.sp
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            VoiceGenderMode.entries.forEach { mode ->
-                                val selected = voiceMode == mode
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (selected) RoyalGold.copy(alpha = 0.24f) else OnyxSurface,
-                                    border = BorderStroke(if (selected) 1.6.dp else 1.dp, if (selected) BrightGold else DeepBronzeGold),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { soundEngine.setVoiceGenderMode(mode) }
-                                        .testTag("settings_voice_mode_${mode.name.lowercase()}")
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Text(
-                                            text = mode.labelAr,
-                                            color = if (selected) BrightGold else IvoryText,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = mode.descriptionAr,
-                                            color = MutedSandText,
-                                            fontSize = 11.sp,
-                                            lineHeight = 16.sp
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-                        // Honest Device Voice Capability Notice
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (voiceReport.activeVoiceMatchesRequestedGender) EmeraldCardElevated else OnyxSurface,
-                            border = BorderStroke(
-                                1.dp,
-                                if (voiceReport.activeVoiceMatchesRequestedGender) EmeraldBright else DeepBronzeGold
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(
-                                    text = voiceReport.honestStatusAr,
-                                    color = SoftChampagne,
-                                    fontSize = 12.sp,
-                                    lineHeight = 19.sp
-                                )
-                                if (voiceReport.totalArabicVoices > 0) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "الأصوات العربية على الجهاز: ${voiceReport.totalArabicVoices} (رجولية محددة: ${voiceReport.maleVoiceNames.size} • نسائية محددة: ${voiceReport.femaleVoiceNames.size})",
-                                        color = MutedSandText,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = "سرعة القراءة الصوتية: ${String.format(Locale.US, "%.2fx", speechRate)}",
-                            color = BrightGold,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Slider(
-                            value = speechRate,
-                            onValueChange = { soundEngine.setSpeechRate(it) },
-                            valueRange = 0.70f..1.35f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = BrightGold,
-                                activeTrackColor = RoyalGold,
-                                inactiveTrackColor = OnyxSurface
-                            ),
-                            modifier = Modifier.testTag("settings_tts_speed_slider")
-                        )
-
-                        if (arabicVoices.size > 1) {
-                            Text("الأصوات العربية المثبتة على جهازك:", color = SoftChampagne, fontSize = 12.sp)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (selectedVoiceName == null) RoyalGold.copy(alpha = 0.24f) else OnyxSurface,
-                                    border = BorderStroke(1.dp, if (selectedVoiceName == null) BrightGold else DeepBronzeGold),
-                                    modifier = Modifier.clickable { soundEngine.selectArabicVoice(null) }
-                                ) {
-                                    Text(
-                                        text = "تلقائي حسب النوع المختار",
-                                        color = if (selectedVoiceName == null) BrightGold else IvoryText,
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                                arabicVoices.take(6).forEachIndexed { idx, vName ->
-                                    val chosen = selectedVoiceName == vName
-                                    val genderTag = SoundEngine.classifyVoiceNameGender(vName)?.labelAr ?: "عام"
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = if (chosen) RoyalGold.copy(alpha = 0.24f) else OnyxSurface,
-                                        border = BorderStroke(1.dp, if (chosen) BrightGold else DeepBronzeGold),
-                                        modifier = Modifier.clickable { soundEngine.selectArabicVoice(vName) }
-                                    ) {
-                                        Text(
-                                            text = "صوت ${idx + 1} ($genderTag)",
-                                            color = if (chosen) BrightGold else IvoryText,
-                                            fontSize = 11.sp,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(10.dp))
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Royal3DButton(
-                                text = "تجربة الصوت الآن",
-                                icon = Icons.Filled.VolumeUp,
-                                goldPrimary = true,
-                                testTag = "settings_test_tts_button",
-                                onClick = {
-                                    soundEngine.speakArabic(
-                                        "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ، أَهْلاً بِكَ فِي رَفِيقِ الدِّينِ الإِسْلَامِيِّ، هٰذِهِ تَجْرِبَةٌ لِنَبْرَةِ الصَّوْتِ الْمُخْتَارَةِ."
-                                    )
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            Royal3DButton(
-                                text = "أصوات الجهاز",
-                                icon = Icons.Filled.SettingsVoice,
-                                goldPrimary = false,
-                                testTag = "settings_system_tts_button",
-                                onClick = {
-                                    try {
-                                        context.startActivity(soundEngine.buildInstallTtsDataIntent())
-                                    } catch (_: Exception) {
-                                        try {
-                                            context.startActivity(soundEngine.buildSystemTtsSettingsIntent())
-                                        } catch (_: Exception) {
-                                            ttsLaunchMsg = "يمكنك تنزيل الأصوات العربية من: إعدادات الهاتف ← إمكانية الوصول ← تحويل النص إلى كلام."
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.weight(0.95f)
-                            )
-                        }
-                        if (ttsLaunchMsg != null) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(ttsLaunchMsg!!, color = MutedSandText, fontSize = 11.5.sp)
                         }
                     }
                 }
@@ -859,156 +647,11 @@ fun SettingsScreen(
                     }
                 }
 
-                // Google Play & Play Services Status Card
-                RoyalCard(
-                    borderColor = if (playStatus.first) EmeraldBright else RoyalGold,
-                    modifier = Modifier.testTag("settings_google_play_card")
-                ) {
-                    Text(
-                        text = "Google Play وخدمات النظام",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = BrightGold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = playStatus.second,
-                        color = if (playStatus.first) EmeraldBright else SoftChampagne,
-                        fontSize = 12.5.sp
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Royal3DButton(
-                            text = "فحص / تحديث Google Play",
-                            goldPrimary = !playStatus.first,
-                            testTag = "settings_check_play_services_button",
-                            onClick = {
-                                val resolved = GooglePlayHelper.resolvePlayServicesIfNeeded(context)
-                                if (resolved) {
-                                    playStatus = GooglePlayHelper.playServicesStatusSummaryAr(context)
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        Royal3DButton(
-                            text = "فتح التطبيق على Google Play",
-                            goldPrimary = playStatus.first,
-                            testTag = "settings_open_play_store_button",
-                            onClick = { GooglePlayHelper.openAppInPlayStore(context) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                // Direct GitHub Releases Auto-Updater Section
-                RoyalCard(borderColor = BrightGold) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.CloudDownload, contentDescription = null, tint = BrightGold)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                text = "التحديث المباشر من جيت هوب (GitHub)",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = BrightGold,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "الإصدار الحالي المثبّت: v${BuildConfig.VERSION_NAME}",
-                                color = SoftChampagne,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = repoSlug,
-                        onValueChange = { repoSlug = it },
-                        label = { Text("مستودع جيت هوب (مثال: username/aldeen-app)") },
-                        placeholder = { Text("https://github.com/owner/repo أو owner/repo", color = MutedSandText) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_github_repo_input"),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = BrightGold,
-                            unfocusedBorderColor = DeepBronzeGold,
-                            focusedTextColor = IvoryText,
-                            unfocusedTextColor = IvoryText,
-                            focusedLabelColor = BrightGold,
-                            unfocusedLabelColor = MutedSandText
-                        )
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    ConsentSwitchRow(
-                        title = "فحص التحديثات تلقائياً عند فتح التطبيق",
-                        subtitle = "يسألك التطبيق مباشرة عند توفر إصدار جديد على جيت هوب لتحديثه دون حذف التطبيق",
-                        checked = autoCheckGitHub,
-                        onCheckedChange = { enabled ->
-                            autoCheckGitHub = enabled
-                            GitHubUpdateManager.setAutoCheckEnabled(context, enabled)
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Royal3DButton(
-                        text = if (isCheckingUpdate) "جارٍ فحص إصدارات جيت هوب..." else "فحص وتحديث التطبيق من جيت هوب",
-                        icon = Icons.Filled.CloudDownload,
-                        enabled = !isCheckingUpdate,
-                        goldPrimary = false,
-                        testTag = "settings_check_github_update_button",
-                        onClick = {
-                            val normalized = GitHubUpdateManager.setRepoSlug(context, repoSlug)
-                            repoSlug = normalized
-                            isCheckingUpdate = true
-                            updateStatusMsg = null
-                            updateStatusError = false
-                            scope.launch {
-                                when (val res = GitHubUpdateManager.checkLatestRelease(context, normalized)) {
-                                    is UpdateCheckResult.UpdateAvailable -> {
-                                        updateStatusMsg = "يوجد إصدار جديد متاح: ${res.release.tagName}"
-                                        updateStatusError = false
-                                        onPromptGitHubUpdate(res.release)
-                                    }
-                                    is UpdateCheckResult.UpToDate -> {
-                                        updateStatusMsg = res.latestTag?.let {
-                                            "أنت تستخدم أحدث إصدار بالفعل ($it)."
-                                        } ?: "لا توجد إصدارات أحدث من الإصدار الحالي (${res.currentVersion})."
-                                        updateStatusError = false
-                                    }
-                                    UpdateCheckResult.RepoNotConfigured -> {
-                                        updateStatusMsg = "يرجى إدخال اسم المستودع أولاً بصيغة: owner/repo"
-                                        updateStatusError = true
-                                    }
-                                    is UpdateCheckResult.Error -> {
-                                        updateStatusMsg = res.messageAr
-                                        updateStatusError = true
-                                    }
-                                }
-                                isCheckingUpdate = false
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (isCheckingUpdate) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(22.dp))
-                    }
-                    if (updateStatusMsg != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = updateStatusMsg.orEmpty(),
-                            color = if (updateStatusError) ErrorCrimson else EmeraldBright,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
                 Royal3DButton(
-                    text = "حفظ جميع تعديلات النبراوي",
+                    text = "حفظ جميع الإعدادات",
                     icon = Icons.Filled.Save,
                     testTag = "settings_save_button",
                     onClick = {
-                        repoSlug = GitHubUpdateManager.setRepoSlug(context, repoSlug)
-                        GitHubUpdateManager.setAutoCheckEnabled(context, autoCheckGitHub)
                         val base = profile ?: UserProfile()
                         onSaveProfile(
                             base.copy(

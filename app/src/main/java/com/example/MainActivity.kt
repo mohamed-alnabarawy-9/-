@@ -80,37 +80,33 @@ import androidx.navigation.compose.rememberNavController
 import com.example.core.NetworkMonitor
 import com.example.core.configureAppCheck
 import com.example.data.AiIslamicRepository
-import com.example.data.GitHubReleaseUpdate
-import com.example.data.GitHubUpdateManager
 import com.example.data.IslamicStaticCatalog
+import com.example.data.OfflineStorageManager
 import com.example.data.QuranNetworkRepository
+import com.example.data.QuranOfflineDownloadManager
 import com.example.data.SoundEngine
-import com.example.data.UpdateCheckResult
 import com.example.data.UserRepository
 import com.example.data.VisualTafsirQuotaManager
 import com.example.model.AppSection
 import com.example.model.HighlightColor
 import com.example.model.SavedCategory
-import com.example.model.TafsirEntry
 import com.example.model.UserGender
 import com.example.ui.screens.ConceptCorrectionScreen
-import com.example.ui.screens.DailyGrowthScreen
 import com.example.ui.screens.DailyInfoScreen
 import com.example.ui.screens.DuaScreen
 import com.example.ui.screens.EmeraldIslamicBackdrop
+import com.example.ui.screens.EncyclopediaScreen
 import com.example.ui.screens.FirstTimeOnboardingScreen
 import com.example.ui.screens.HadithScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.LearnPrayerScreen
 import com.example.ui.screens.PrayersScreen
 import com.example.ui.screens.QuranScreen
-import com.example.ui.screens.RecitationTestScreen
 import com.example.ui.screens.Royal3DButton
 import com.example.ui.screens.RoyalCard
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SheikhScreen
-import com.example.ui.screens.VisualTafsirScreen
-import com.example.ui.screens.VoiceQualityScreen
+import com.example.ui.screens.UnifiedRecitationStudioScreen
 import com.example.ui.theme.AldeenAlIslamiTheme
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
@@ -137,11 +133,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // MUST run synchronously before setContent or any Firebase/AI calls so App Check
+        // debug token is committed before DebugAppCheckProviderFactory initializes.
+        configureAppCheck(this, intent)
+
         enableEdgeToEdge()
         QuranNetworkRepository.initCache(applicationContext)
-        lifecycleScope.launch(Dispatchers.IO) {
-            configureAppCheck(applicationContext, intent)
-        }
+        OfflineStorageManager.init(applicationContext)
+        QuranOfflineDownloadManager.init(applicationContext)
 
         setContent {
             AldeenAlIslamiTheme {
@@ -216,30 +215,12 @@ fun AppNavigation() {
     val downloadingAdhanId by userVm.downloadingAdhanId.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
-    var pendingGitHubUpdate by remember { mutableStateOf<GitHubReleaseUpdate?>(null) }
 
     LaunchedEffect(statusFeedback) {
         val msg = statusFeedback
         if (msg != null) {
             snackbarHostState.showSnackbar(msg)
             userVm.clearStatusFeedback()
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        val release = withContext(Dispatchers.IO) {
-            if (!GitHubUpdateManager.isAutoCheckEnabled(context)) return@withContext null
-            val check = GitHubUpdateManager.checkLatestRelease(context)
-            if (check is UpdateCheckResult.UpdateAvailable &&
-                !GitHubUpdateManager.wasTagSkipped(context, check.release.tagName)
-            ) {
-                check.release
-            } else {
-                null
-            }
-        }
-        if (release != null) {
-            pendingGitHubUpdate = release
         }
     }
 
@@ -366,8 +347,7 @@ fun AppNavigation() {
                                     userVm.loadSurah(sNum)
                                     navController.navigate(AppSection.QURAN.route)
                                 },
-                                onSpeakText = { txt -> soundEngine.speakArabic(txt, gender) },
-                                onPromptGitHubUpdate = { rel -> pendingGitHubUpdate = rel },
+                                onSpeakText = {},
                                 onSaveProfile = { updated ->
                                     userVm.updateProfileSettings(contextForAlarms = context) { updated }
                                 },
@@ -448,12 +428,7 @@ fun AppNavigation() {
                                 onPauseAudio = { userVm.pauseRecitation() },
                                 onResumeAudio = { userVm.resumeRecitation() },
                                 onStopAudio = { userVm.stopRecitation() },
-                                onOpenVisualTafsirForAyah = { ayah ->
-                                    tafsirTargetSurah = ayah.surahNumber
-                                    tafsirTargetAyah = ayah.ayahNumber
-                                    userVm.loadSurah(ayah.surahNumber)
-                                    navController.navigate(AppSection.VISUAL_TAFSIR.route)
-                                },
+                                onOpenVisualTafsirForAyah = { /* Visual Tafsir temporarily disabled; written Tafsir shown inline */ },
                                 onSaveAyahToVault = { ayah ->
                                     userVm.saveItemToVault(
                                         category = SavedCategory.QURAN,
@@ -467,61 +442,6 @@ fun AppNavigation() {
                             )
                         }
 
-                        composable(AppSection.VISUAL_TAFSIR.route) {
-                            val ayahs by userVm.surahAyahs.collectAsStateWithLifecycle()
-                            val tafsirState by aiVm.visualTafsirState.collectAsStateWithLifecycle()
-                            val quotaStatus by aiVm.visualTafsirQuotaStatus.collectAsStateWithLifecycle()
-                            val rawSurahTafsirState by aiVm.surahTafsirState.collectAsStateWithLifecycle()
-                            val mappedSurahTafsirState: AiTaskState<List<TafsirEntry>> = remember(rawSurahTafsirState) {
-                                when (val st = rawSurahTafsirState) {
-                                    AiTaskState.Idle -> AiTaskState.Idle
-                                    AiTaskState.Loading -> AiTaskState.Loading
-                                    is AiTaskState.Error -> st
-                                    is AiTaskState.Success -> AiTaskState.Success(st.data.first)
-                                }
-                            }
-
-                            LaunchedEffect(tafsirTargetSurah) {
-                                userVm.loadSurah(tafsirTargetSurah)
-                                aiVm.loadRealSurahTafsir(tafsirTargetSurah)
-                            }
-
-                            VisualTafsirScreen(
-                                initialSurahNumber = tafsirTargetSurah,
-                                initialAyahNumber = tafsirTargetAyah,
-                                ayahsForSurah = ayahs,
-                                profile = profile,
-                                visualTafsirState = tafsirState,
-                                visualTafsirQuotaStatus = quotaStatus,
-                                surahTafsirState = mappedSurahTafsirState,
-                                soundEngine = soundEngine,
-                                gender = gender,
-                                onSelectSurah = { s ->
-                                    tafsirTargetSurah = s
-                                    userVm.loadSurah(s)
-                                },
-                                onLoadRealTafsir = { sNum -> aiVm.loadRealSurahTafsir(sNum) },
-                                onGenerateDailyVisualTafsir = { aiVm.generateDailyVisualTafsir() },
-                                onRefreshQuota = { aiVm.refreshVisualTafsirQuota() },
-                                onRequestVisualTafsir = { mode, name, sNum, aNum, ayahsList ->
-                                    aiVm.loadVisualTafsir(mode, name, sNum, aNum, ayahsList)
-                                },
-                                onPlayRecitation = { ayah, reciter ->
-                                    userVm.playAyahRecitation(ayah, reciter, autoContinue = false)
-                                },
-                                onSpeakNarrator = { txt -> soundEngine.speakArabic(txt, gender) },
-                                onStopAudio = {
-                                    userVm.stopRecitation()
-                                    soundEngine.stopSpeaking()
-                                },
-                                onSaveTafsir = { title, content, ref ->
-                                    userVm.saveItemToVault(SavedCategory.QURAN, title, content, ref)
-                                },
-                                onBack = { navController.popBackStack() },
-                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
-                            )
-                        }
-
                         composable(AppSection.RECITATION_TEST.route) {
                             val selectedSurah by userVm.selectedSurahNumber.collectAsStateWithLifecycle()
                             val ayahs by userVm.surahAyahs.collectAsStateWithLifecycle()
@@ -531,8 +451,15 @@ fun AppNavigation() {
                             val recSecs by soundEngine.recordingSeconds.collectAsStateWithLifecycle()
                             val hasRec by soundEngine.hasRecordedAudio.collectAsStateWithLifecycle()
                             val recState by aiVm.recitationTestState.collectAsStateWithLifecycle()
+                            val vqState by aiVm.voiceQualityState.collectAsStateWithLifecycle()
+                            val vCoachState by aiVm.voiceCoachState.collectAsStateWithLifecycle()
+                            val reciter = remember(profile.preferredReciterId) {
+                                IslamicStaticCatalog.reciters.firstOrNull { it.id == profile.preferredReciterId }
+                                    ?: IslamicStaticCatalog.reciters.first()
+                            }
 
-                            RecitationTestScreen(
+                            UnifiedRecitationStudioScreen(
+                                initialTab = 1,
                                 selectedSurahNumber = selectedSurah,
                                 ayahs = ayahs,
                                 isSurahLoading = isSurahLoading,
@@ -541,12 +468,17 @@ fun AppNavigation() {
                                 recordingSeconds = recSecs,
                                 hasRecordedAudio = hasRec,
                                 recitationState = recState,
+                                voiceQualityState = vqState,
+                                voiceCoachState = vCoachState,
                                 soundEngine = soundEngine,
-                                networkStatus = networkStatus,
-                                onRetryNetworkCheck = { networkMonitor.isNetworkInterfaceConnected() },
                                 userName = profile.displayName,
                                 gender = gender,
+                                networkStatus = networkStatus,
+                                onRetryNetworkCheck = { networkMonitor.isNetworkInterfaceConnected() },
                                 onSelectSurah = { userVm.loadSurah(it) },
+                                onPlayReferenceAyah = { ayah ->
+                                    userVm.playAyahRecitation(ayah, reciter, autoContinue = false)
+                                },
                                 onStartRecording = { soundEngine.startVoiceRecording() },
                                 onStopRecording = { soundEngine.stopVoiceRecording(discard = false) },
                                 onPlayRecorded = { soundEngine.playRecordedAudio() },
@@ -562,7 +494,21 @@ fun AppNavigation() {
                                         gender = gender
                                     )
                                 },
-                                onSpeakText = { txt -> soundEngine.speakArabic(txt, gender) },
+                                onEvaluateVoiceQuality = { sName, sNum, aNum, aText, mode, audio ->
+                                    aiVm.evaluateVoiceQuality(
+                                        surahName = sName,
+                                        surahNumber = sNum,
+                                        ayahNumber = aNum,
+                                        ayahText = aText,
+                                        mode = mode,
+                                        audioBytes = audio,
+                                        userName = profile.displayName,
+                                        gender = gender
+                                    )
+                                },
+                                onAskVoiceCoach = { q, sName, aNum, lastFb ->
+                                    aiVm.askVoiceCoach(q, sName, aNum, lastFb, profile.displayName, gender)
+                                },
                                 onSaveResult = { title, content, ref ->
                                     userVm.saveItemToVault(SavedCategory.QURAN, title, content, ref)
                                 },
@@ -579,6 +525,7 @@ fun AppNavigation() {
                             val recAmp by soundEngine.recordingAmplitude.collectAsStateWithLifecycle()
                             val recSecs by soundEngine.recordingSeconds.collectAsStateWithLifecycle()
                             val hasRec by soundEngine.hasRecordedAudio.collectAsStateWithLifecycle()
+                            val recState by aiVm.recitationTestState.collectAsStateWithLifecycle()
                             val vqState by aiVm.voiceQualityState.collectAsStateWithLifecycle()
                             val vCoachState by aiVm.voiceCoachState.collectAsStateWithLifecycle()
                             val reciter = remember(profile.preferredReciterId) {
@@ -586,7 +533,8 @@ fun AppNavigation() {
                                     ?: IslamicStaticCatalog.reciters.first()
                             }
 
-                            VoiceQualityScreen(
+                            UnifiedRecitationStudioScreen(
+                                initialTab = 0,
                                 selectedSurahNumber = selectedSurah,
                                 ayahs = ayahs,
                                 isSurahLoading = isSurahLoading,
@@ -594,15 +542,14 @@ fun AppNavigation() {
                                 recordingAmplitude = recAmp,
                                 recordingSeconds = recSecs,
                                 hasRecordedAudio = hasRec,
+                                recitationState = recState,
                                 voiceQualityState = vqState,
-                                soundEngine = soundEngine,
-                                gender = gender,
                                 voiceCoachState = vCoachState,
+                                soundEngine = soundEngine,
+                                userName = profile.displayName,
+                                gender = gender,
                                 networkStatus = networkStatus,
                                 onRetryNetworkCheck = { networkMonitor.isNetworkInterfaceConnected() },
-                                onAskVoiceCoach = { q, sName, aNum, lastFb ->
-                                    aiVm.askVoiceCoach(q, sName, aNum, lastFb, profile.displayName, gender)
-                                },
                                 onSelectSurah = { userVm.loadSurah(it) },
                                 onPlayReferenceAyah = { ayah ->
                                     userVm.playAyahRecitation(ayah, reciter, autoContinue = false)
@@ -610,6 +557,18 @@ fun AppNavigation() {
                                 onStartRecording = { soundEngine.startVoiceRecording() },
                                 onStopRecording = { soundEngine.stopVoiceRecording(discard = false) },
                                 onPlayRecorded = { soundEngine.playRecordedAudio() },
+                                onEvaluateRecitation = { sName, sNum, rLabel, expected, audio, typed ->
+                                    aiVm.evaluateRecitation(
+                                        surahName = sName,
+                                        surahNumber = sNum,
+                                        ayahRangeLabel = rLabel,
+                                        expectedTextWithNumbers = expected,
+                                        audioBytes = audio,
+                                        typedText = typed,
+                                        userName = profile.displayName,
+                                        gender = gender
+                                    )
+                                },
                                 onEvaluateVoiceQuality = { sName, sNum, aNum, aText, mode, audio ->
                                     aiVm.evaluateVoiceQuality(
                                         surahName = sName,
@@ -622,7 +581,9 @@ fun AppNavigation() {
                                         gender = gender
                                     )
                                 },
-                                onSpeakText = { txt -> soundEngine.speakArabic(txt, gender) },
+                                onAskVoiceCoach = { q, sName, aNum, lastFb ->
+                                    aiVm.askVoiceCoach(q, sName, aNum, lastFb, profile.displayName, gender)
+                                },
                                 onSaveResult = { title, content, ref ->
                                     userVm.saveItemToVault(SavedCategory.QURAN, title, content, ref)
                                 },
@@ -670,6 +631,21 @@ fun AppNavigation() {
                                         title = fact.title,
                                         content = "${fact.explanation}\n\nالأجر: ${fact.reward}",
                                         reference = fact.evidence
+                                    )
+                                },
+                                onBack = { navController.popBackStack() },
+                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
+                            )
+                        }
+
+                        composable(AppSection.ENCYCLOPEDIA.route) {
+                            EncyclopediaScreen(
+                                onSaveArticle = { article ->
+                                    userVm.saveItemToVault(
+                                        category = SavedCategory.DAILY_INFO,
+                                        title = article.titleAr,
+                                        content = "${article.bodyAr}\n\nالدليل: ${article.evidenceAr}",
+                                        reference = article.sourceAr
                                     )
                                 },
                                 onBack = { navController.popBackStack() },
@@ -740,48 +716,9 @@ fun AppNavigation() {
                                     aiVm.findDuasForNeed(need, profile.displayName, gender)
                                 },
                                 onRequestPreferredTimings = { aiVm.requestDuaPreferredTimings() },
-                                onSpeakDua = { txt -> soundEngine.speakArabic(txt, gender) },
+                                onSpeakDua = {},
                                 onSaveDua = { title, content, ref ->
                                     userVm.saveItemToVault(SavedCategory.DUA, title, content, ref)
-                                },
-                                onBack = { navController.popBackStack() },
-                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
-                            )
-                        }
-
-                        composable(AppSection.DAILY_GROWTH.route) {
-                            val qsState by aiVm.clarifyingQuestionsState.collectAsStateWithLifecycle()
-                            val schedState by aiVm.generatedScheduleState.collectAsStateWithLifecycle()
-                            val coachState by aiVm.growthCoachState.collectAsStateWithLifecycle()
-                            DailyGrowthScreen(
-                                city = profile.locationCity,
-                                timeZoneId = profile.locationTimeZoneId.ifBlank { "Africa/Cairo" },
-                                prayers = prayers,
-                                questionsState = qsState,
-                                scheduleState = schedState,
-                                savedSchedules = schedules,
-                                soundEngine = soundEngine,
-                                gender = gender,
-                                growthCoachState = coachState,
-                                networkStatus = networkStatus,
-                                onRetryNetworkCheck = { networkMonitor.isNetworkInterfaceConnected() },
-                                onStartPlanning = { goals ->
-                                    aiVm.startDailyPlanning(goals, profile.displayName, gender)
-                                },
-                                onBuildSchedule = { qAndA ->
-                                    aiVm.submitAnswersAndBuildSchedule(
-                                        questionsAndAnswers = qAndA,
-                                        prayers = prayers,
-                                        city = profile.locationCity,
-                                        userName = profile.displayName,
-                                        gender = gender
-                                    )
-                                },
-                                onSaveSchedule = { dateKey, summary, tasks ->
-                                    userVm.saveSchedule(dateKey, summary, tasks)
-                                },
-                                onAskGrowthCoach = { q, g ->
-                                    aiVm.askGrowthCoach(q, g, prayers, profile.displayName, gender)
                                 },
                                 onBack = { navController.popBackStack() },
                                 onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
@@ -1015,89 +952,6 @@ fun AppNavigation() {
                     }
                 }
 
-                // Direct GitHub Release Update Confirmation Dialog
-                val releaseToPrompt = pendingGitHubUpdate
-                if (releaseToPrompt != null) {
-                    AlertDialog(
-                        onDismissRequest = { pendingGitHubUpdate = null },
-                        containerColor = EmeraldDeep,
-                        titleContentColor = BrightGold,
-                        textContentColor = IvoryText,
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.CloudDownload,
-                                contentDescription = null,
-                                tint = BrightGold,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        },
-                        title = {
-                            Text(
-                                text = "هل تريد تحديث هذا الملف من جيت هوب؟",
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    color = BrightGold,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                textAlign = TextAlign.Center
-                            )
-                        },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "الإصدار المتاح: ${releaseToPrompt.releaseTitle} (${releaseToPrompt.tagName})",
-                                    color = SoftChampagne,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
-                                )
-                                if (releaseToPrompt.notes.isNotBlank()) {
-                                    Text(
-                                        text = releaseToPrompt.notes.take(260),
-                                        color = MutedSandText,
-                                        fontSize = 13.sp,
-                                        lineHeight = 20.sp
-                                    )
-                                }
-                                Text(
-                                    text = "سيتم تنزيل ملف التحديث لتثبيته مباشرة فوق التطبيق دون حذف أي من بياناتك أو محفوظاتك.",
-                                    color = IvoryText,
-                                    fontSize = 12.5.sp
-                                )
-                            }
-                        },
-                        confirmButton = {
-                            Royal3DButton(
-                                text = "تحديث الآن",
-                                icon = Icons.Filled.CloudDownload,
-                                goldPrimary = true,
-                                testTag = "github_update_confirm_button",
-                                onClick = {
-                                    val started = GitHubUpdateManager.startUpdateDownload(context, releaseToPrompt)
-                                    pendingGitHubUpdate = null
-                                    coroutineScope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            if (started) {
-                                                "بدأ تنزيل التحديث (${releaseToPrompt.tagName}) من جيت هوب. افتحه من التنزيلات للتثبيت."
-                                            } else {
-                                                "تعذّر بدء تنزيل التحديث، تأكد من رابط المستودع والاتصال."
-                                            }
-                                        )
-                                    }
-                                }
-                            )
-                        },
-                        dismissButton = {
-                            TextButton(
-                                onClick = {
-                                    GitHubUpdateManager.markTagSkipped(context, releaseToPrompt.tagName)
-                                    pendingGitHubUpdate = null
-                                },
-                                modifier = Modifier.testTag("github_update_dismiss_button")
-                            ) {
-                                Text("لاحقاً", color = MutedSandText, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    )
-                }
             }
         }
     }

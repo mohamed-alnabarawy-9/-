@@ -54,10 +54,10 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                         "$DEBUG_STORE_PREFIX$persistenceKey",
                         Context.MODE_PRIVATE
                     )
-                    prefs.edit()
+                    val committed = prefs.edit()
                         .putString(DEBUG_SECRET_KEY, debugToken)
-                        .apply()
-                    Log.d(TAG, "App Check debug secret configured successfully.")
+                        .commit()
+                    Log.d(TAG, "App Check debug secret persisted synchronously: $committed")
                 }
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()

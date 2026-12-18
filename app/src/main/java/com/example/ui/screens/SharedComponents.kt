@@ -619,6 +619,7 @@ fun Royal3DSectionTile(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .height(124.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -654,7 +655,6 @@ fun Royal3DSectionTile(
                 cornerRadius = CornerRadius(13.dp.toPx(), 13.dp.toPx()),
                 style = Stroke(width = 0.8.dp.toPx())
             )
-            // Corner diamonds
             val d = 4.dp.toPx()
             listOf(
                 Offset(inset + d, inset + d),
@@ -668,46 +668,53 @@ fun Royal3DSectionTile(
 
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.Center
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxWidth()
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(EmeraldDeep.copy(alpha = 0.72f))
+                    .border(0.9.dp, RoyalGold.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = AmiriFontFamily,
-                        color = BrightGold,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.5.sp
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
                 Icon(
                     imageVector = icon,
                     contentDescription = title,
                     tint = BrightGold,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = AmiriFontFamily,
+                    color = BrightGold,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.5.sp,
+                    lineHeight = 20.sp
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     color = SoftChampagne,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.5.sp
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
                 ),
                 textAlign = TextAlign.Center,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
@@ -921,13 +928,14 @@ fun EmeraldSectionBottomBar(
 @Composable
 fun FixedDuaFooterCard(modifier: Modifier = Modifier) {
     RoyalCard(
-        modifier = modifier,
+        modifier = modifier.testTag("home_footer_dua"),
         borderColor = RoyalGold,
         containerColor = EmeraldBannerBg.copy(alpha = 0.95f)
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.Center
         ) {
             Icon(
                 imageVector = Icons.Filled.Favorite,
@@ -935,10 +943,13 @@ fun FixedDuaFooterCard(modifier: Modifier = Modifier) {
                 tint = BrightGold,
                 modifier = Modifier.size(18.dp)
             )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "دعاء لأمواتنا وأموات المسلمين ولصاحب التطبيق",
+                text = "نسألكم الدعاء",
                 style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = AmiriFontFamily,
                     color = BrightGold,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Bold
                 )
             )
@@ -948,8 +959,11 @@ fun FixedDuaFooterCard(modifier: Modifier = Modifier) {
             text = IslamicStaticCatalog.FIXED_APP_DUA,
             style = MaterialTheme.typography.bodyMedium.copy(
                 color = IvoryText,
+                fontSize = 13.5.sp,
                 lineHeight = 23.sp
-            )
+            ),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }
@@ -1976,8 +1990,7 @@ fun rememberVoiceInputLauncher(
 }
 
 /**
- * Single pre-response choice between «قراءة» (calm structured text, zero audio)
- * and «استماع» (presentation-style synced listening stage).
+ * AI text-to-speech delivery mode selector is temporarily disabled.
  */
 @Composable
 fun AiDeliveryModeSelector(
@@ -1985,62 +1998,12 @@ fun AiDeliveryModeSelector(
     onSelectMode: (com.example.model.AiDeliveryMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(EmeraldDeep.copy(alpha = 0.88f))
-            .border(1.dp, RoyalGold.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        com.example.model.AiDeliveryMode.entries.forEach { mode ->
-            val selected = mode == selectedMode
-            val isListen = mode == com.example.model.AiDeliveryMode.LISTEN
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (selected) RoyalGold else Color.Transparent,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-                    .clickable { onSelectMode(mode) }
-                    .testTag("ai_mode_${mode.name.lowercase()}")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = if (isListen) Icons.Filled.RecordVoiceOver else Icons.AutoMirrored.Filled.MenuBook,
-                        contentDescription = null,
-                        tint = if (selected) EmeraldDarkText else BrightGold,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Column(horizontalAlignment = Alignment.Start) {
-                        Text(
-                            text = if (isListen) "استماع" else "قراءة",
-                            color = if (selected) EmeraldDarkText else SoftChampagne,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                        Text(
-                            text = if (isListen) "عرض صوتي تفاعلي" else "نص منسّق هادئ",
-                            color = if (selected) EmeraldDarkText.copy(alpha = 0.82f) else MutedSandText,
-                            fontSize = 10.sp
-                        )
-                    }
-                }
-            }
-        }
-    }
+    // Intentionally empty while AI text-to-speech playback is temporarily disabled.
 }
 
 /**
- * Renders AI output according to the active AiDeliveryMode:
- * - READ («قراءة»): shows structured sections with calm formatting and keeps audio completely silent.
- * - LISTEN («استماع»): starts TTS once per responseKey and displays AudioPresentationStage with active slide spotlight & navigation.
+ * Renders AI output as calm structured Arabic text (AI text-to-speech is temporarily disabled).
+ * Authentic Quran recitation audio and Adhan playback are unaffected.
  */
 @Composable
 fun AiAdaptiveResponseView(
@@ -2052,44 +2015,11 @@ fun AiAdaptiveResponseView(
     textColor: Color = IvoryText,
     modifier: Modifier = Modifier
 ) {
-    val isSpeaking by soundEngine.isSpeaking.collectAsStateWithLifecycle()
-    val isSpeechPaused by soundEngine.isSpeechPaused.collectAsStateWithLifecycle()
-
-    var startedKey by remember { mutableStateOf("") }
-
-    val cleanTarget = remember(fullText) {
-        fullText.replace(Regex("[*_#`]"), " ").replace(Regex("\\s+"), " ").trim()
-    }
-
-    androidx.compose.runtime.LaunchedEffect(mode, responseKey, cleanTarget) {
-        if (mode == com.example.model.AiDeliveryMode.READ) {
-            if (isSpeaking || isSpeechPaused) {
-                soundEngine.stopSpeaking()
-            }
-            startedKey = ""
-        } else if (cleanTarget.isNotBlank() && startedKey != "$responseKey:$cleanTarget") {
-            startedKey = "$responseKey:$cleanTarget"
-            soundEngine.speakArabic(cleanTarget, gender)
-        }
-    }
-
-    if (mode == com.example.model.AiDeliveryMode.READ) {
-        StructuredArabicReadingView(
-            fullText = fullText,
-            textColor = textColor,
-            modifier = modifier
-        )
-    } else if (cleanTarget.isNotBlank()) {
-        AudioPresentationStage(
-            fullText = fullText,
-            soundEngine = soundEngine,
-            onStartOrReplay = {
-                startedKey = "$responseKey:$cleanTarget"
-                soundEngine.speakArabic(cleanTarget, gender)
-            },
-            modifier = modifier
-        )
-    }
+    StructuredArabicReadingView(
+        fullText = fullText,
+        textColor = textColor,
+        modifier = modifier
+    )
 }
 
 

@@ -725,6 +725,9 @@ class SoundEngine(context: Context) {
                 return BUNDLED_ADHAN_URI_SCHEME
             }
         }
+        QuranOfflineDownloadManager.resolveLocalAyahFile(url, appContext)?.let { localQuranFile ->
+            return localQuranFile.absolutePath
+        }
         return url
     }
 
@@ -1085,7 +1088,7 @@ class SoundEngine(context: Context) {
                     releaseVisualizer()
                     _isAudioStreaming.value = false
                     _quranPlaybackStatus.value = QuranPlaybackStatus.ERROR
-                    _playbackError.value = "تعذّر تشغيل التلاوة الصوتية حالياً. تحقّق من الاتصال بالإنترنت ثم أعد المحاولة."
+                    _playbackError.value = "تعذّر تشغيل التلاوة حالياً. تحقّق من الاتصال بالإنترنت أو نزّل السورة من خيارات المصحف للاستماع دون اتصال."
                     _waveformLevels.value = List(WAVEFORM_BAR_COUNT) { 0f }
                     abandonFocus()
                     onErrorFallback(index)
@@ -1126,7 +1129,7 @@ class SoundEngine(context: Context) {
                         releaseVisualizer()
                         _isAudioStreaming.value = false
                         _quranPlaybackStatus.value = QuranPlaybackStatus.ERROR
-                        _playbackError.value = "تعذّر تحميل التلاوة الصوتية حالياً. تحقّق من الاتصال بالإنترنت ثم أعد المحاولة."
+                        _playbackError.value = "تعذّر تحميل التلاوة حالياً. تحقّق من الاتصال بالإنترنت أو نزّل السورة من خيارات المصحف للاستماع دون اتصال."
                         _waveformLevels.value = List(WAVEFORM_BAR_COUNT) { 0f }
                         abandonFocus()
                         onErrorFallback(index)
@@ -1141,7 +1144,7 @@ class SoundEngine(context: Context) {
             releaseVisualizer()
             _isAudioStreaming.value = false
             _quranPlaybackStatus.value = QuranPlaybackStatus.ERROR
-            _playbackError.value = "تعذّر تشغيل التلاوة الصوتية حالياً. تحقّق من الاتصال بالإنترنت ثم أعد المحاولة."
+            _playbackError.value = "تعذّر تشغيل التلاوة حالياً. تحقّق من الاتصال بالإنترنت أو نزّل السورة من خيارات المصحف للاستماع دون اتصال."
             _waveformLevels.value = List(WAVEFORM_BAR_COUNT) { 0f }
             abandonFocus()
             onErrorFallback(index)

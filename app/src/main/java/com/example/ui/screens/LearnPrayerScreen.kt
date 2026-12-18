@@ -577,11 +577,6 @@ fun LearnPrayerScreen(
                                 Text(guidanceVoiceNotice.orEmpty(), color = SoftChampagne, fontSize = 11.5.sp)
                             }
                             Spacer(modifier = Modifier.height(8.dp))
-                            AiDeliveryModeSelector(
-                                selectedMode = deliveryMode,
-                                onSelectMode = { deliveryMode = it }
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
                             if (isPrayerGuidanceStreaming) {
                                 Row(
                                     modifier = Modifier

@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CloudDone
@@ -541,14 +542,14 @@ fun PrayersScreen(
                     }
                 }
 
-                // 7. Spoken Prayer & Per-Rakaat Benefits
+                // 7. Written Prayer & Per-Rakaat Benefits (AI TTS temporarily disabled)
                 item {
                     RoyalCard(borderColor = BrightGold) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, tint = BrightGold)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "فائدة الصلاة وفائدة كل ركعة بالتحدث",
+                                text = "فائدة الصلاة وفائدة كل ركعة",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = BrightGold,
                                 fontWeight = FontWeight.Bold
@@ -556,7 +557,7 @@ fun PrayersScreen(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "اختر الصلاة لسماع شرح صوتي دافئ ووقور عن حكمة الصلاة وفضل كل ركعة.",
+                            text = "اختر الصلاة لعرض شرح واضح وموثق عن حكمة الصلاة وفضل كل ركعة.",
                             color = MutedSandText,
                             fontSize = 12.5.sp
                         )
@@ -577,26 +578,14 @@ fun PrayersScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(10.dp))
-                        AiDeliveryModeSelector(
-                            selectedMode = benefitMode,
-                            onSelectMode = { benefitMode = it }
+                        Royal3DButton(
+                            text = "عرض فائدة الصلاة",
+                            icon = Icons.AutoMirrored.Filled.MenuBook,
+                            goldPrimary = true,
+                            testTag = "speak_prayer_benefit_button",
+                            onClick = { onRequestSpokenBenefit(chosenPrayerForBenefit) },
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Royal3DButton(
-                                text = "عرض فائدة الصلاة",
-                                icon = Icons.AutoMirrored.Filled.VolumeUp,
-                                goldPrimary = true,
-                                testTag = "speak_prayer_benefit_button",
-                                onClick = { onRequestSpokenBenefit(chosenPrayerForBenefit) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isSpeaking) {
-                                IconButton(onClick = onStopSpeech, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.Filled.Stop, contentDescription = "إيقاف الصوت", tint = ErrorCrimson)
-                                }
-                            }
-                        }
 
                         when (prayerBenefitState) {
                             AiTaskState.Loading -> {
@@ -604,7 +593,7 @@ fun PrayersScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     CircularProgressIndicator(color = RoyalGold, modifier = Modifier.size(20.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("جارٍ إعداد الشرح الصوتي...", color = BrightGold)
+                                    Text("جارٍ إعداد الشرح الموثق...", color = BrightGold)
                                 }
                             }
                             is AiTaskState.Error -> {
@@ -613,12 +602,8 @@ fun PrayersScreen(
                             }
                             is AiTaskState.Success -> {
                                 Spacer(modifier = Modifier.height(10.dp))
-                                AiAdaptiveResponseView(
-                                    responseKey = "prayer_benefit_${chosenPrayerForBenefit}_${prayerBenefitState.data.hashCode()}",
-                                    fullText = prayerBenefitState.data,
-                                    mode = benefitMode,
-                                    soundEngine = soundEngine,
-                                    gender = gender
+                                StructuredArabicReadingView(
+                                    fullText = prayerBenefitState.data
                                 )
                             }
                             AiTaskState.Idle -> {}
@@ -1105,9 +1090,6 @@ fun SavedVaultSettingsPanel(
                                     )
                                 }
                                 Row {
-                                    IconButton(onClick = { onSpeakText("${item.title}. ${item.content}") }) {
-                                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "استماع", tint = EmeraldAccent)
-                                    }
                                     IconButton(onClick = { onDeleteSavedItem(item.id) }) {
                                         Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = ErrorCrimson)
                                     }

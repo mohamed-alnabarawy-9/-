@@ -527,15 +527,7 @@ fun RecitationTestScreen(
                     }
                 }
 
-                // 3. AI Response Delivery Toggle + Primary Record Button
-                if (soundEngine != null) {
-                    item {
-                        AiDeliveryModeSelector(
-                            selectedMode = aiMode,
-                            onSelectMode = { aiMode = it }
-                        )
-                    }
-                }
+                // 3. Primary Record Button (AI TTS selector removed)
                 item {
                     Royal3DButton(
                         text = if (isRecording) "إيقاف التسميع ومراجعته الآن" else "ابدأ التسميع للشيخ بالميكروفون",
@@ -1099,13 +1091,6 @@ fun VoiceQualityScreen(
                                     }
                                 }
                             }
-                        }
-                        if (soundEngine != null) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            AiDeliveryModeSelector(
-                                selectedMode = aiMode,
-                                onSelectMode = { aiMode = it }
-                            )
                         }
                     }
                 }
@@ -1927,22 +1912,13 @@ private fun RecitationEvaluationCard(
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Royal3DButton(
-                text = "استمع للتقييم",
-                icon = Icons.AutoMirrored.Filled.VolumeUp,
-                goldPrimary = false,
-                onClick = onSpeak,
-                modifier = Modifier.weight(1f)
-            )
-            Royal3DButton(
-                text = "حفظ النتيجة",
-                icon = Icons.Filled.BookmarkAdd,
-                goldPrimary = true,
-                onClick = onSave,
-                modifier = Modifier.weight(1f)
-            )
-        }
+        Royal3DButton(
+            text = "حفظ النتيجة",
+            icon = Icons.Filled.BookmarkAdd,
+            goldPrimary = true,
+            onClick = onSave,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -2053,22 +2029,13 @@ private fun VoiceQualityEvaluationCard(
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Royal3DButton(
-                text = "سماع التقييم",
-                icon = Icons.AutoMirrored.Filled.VolumeUp,
-                goldPrimary = false,
-                onClick = onSpeak,
-                modifier = Modifier.weight(1f)
-            )
-            Royal3DButton(
-                text = "حفظ التقييم",
-                icon = Icons.Filled.BookmarkAdd,
-                goldPrimary = true,
-                onClick = onSave,
-                modifier = Modifier.weight(1f)
-            )
-        }
+        Royal3DButton(
+            text = "حفظ التقييم",
+            icon = Icons.Filled.BookmarkAdd,
+            goldPrimary = true,
+            onClick = onSave,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 

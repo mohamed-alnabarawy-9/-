@@ -322,7 +322,21 @@ data class SheikhChatMessage(
     val id: String,
     val isUser: Boolean,
     val text: String,
-    val isOutOfScopeWarning: Boolean = false
+    val isOutOfScopeWarning: Boolean = false,
+    val isLocalKnowledgeBase: Boolean = false,
+    val sourceBadgeAr: String = ""
+)
+
+data class EncyclopediaArticle(
+    val id: String,
+    val pillarId: String,
+    val pillarAr: String,
+    val titleAr: String,
+    val summaryAr: String,
+    val bodyAr: String,
+    val evidenceAr: String,
+    val sourceAr: String,
+    val fiqhDifferenceNoteAr: String = ""
 )
 
 enum class VoiceJudgingMode(val titleAr: String, val subtitleAr: String) {
@@ -466,8 +480,9 @@ enum class AppSection(
     DUA("dua", "الدعاء", "أدعية مناسبة لحالتك وأوقاتها المستحبة"),
     DAILY_GROWTH("daily_growth", "الازدياد المعلوماتي", "تنظيم يومك ومواعيدك مع أوقات الصلاة"),
     PRAYERS("prayers", "قسم الصلوات", "مواقيت الصلاة والتنبيهات والأذان والأذكار"),
-    VOICE_QUALITY("voice_quality", "الصوت العذب", "تلاوات هادئة وتحكيم التجويد والمقامات"),
-    RECITATION_TEST("recitation_test", "التسميع للشيخ", "اختبر حفظك للقرآن مع تصحيح فوري دقيق")
+    VOICE_QUALITY("voice_quality", "التلاوة والتسميع", "تلاوات هادئة، تحكيم التجويد، وتسميع الحفظ"),
+    RECITATION_TEST("recitation_test", "التلاوة والتسميع", "تسميع الحفظ وتحكيم التجويد في مكان واحد"),
+    ENCYCLOPEDIA("encyclopedia", "الموسوعة الإسلامية", "مقالات ومراجع موثّقة في علوم الدين")
 }
 
 

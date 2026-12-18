@@ -10,6 +10,7 @@ import com.example.core.NetworkStatus
 import com.example.data.AiIslamicRepository
 import com.example.data.DailyVisualTafsirCache
 import com.example.data.IslamicStaticCatalog
+import com.example.data.OfflineSheikhKnowledgeBase
 import com.example.data.QuranNetworkRepository
 import com.example.data.SoundEngine
 import com.example.data.VisualTafsirQuotaManager
@@ -96,7 +97,7 @@ class IslamicAiViewModel(
             SheikhChatMessage(
                 id = "welcome",
                 isUser = false,
-                text = "السَّلَامُ عَلَيْكُمْ وَرَحْمَةُ اللَّهِ وَبَرَكَاتُهُ. أَهْلاً بِكَ فِي قِسْمِ «اسْأَلِ الشَّيْخَ»؛ اخْتَرْ «اسْتِمَاع» أَوْ «قِرَاءَة» ثُمَّ اكْتُبْ سُؤَالَكَ بِالفُصْحَى أَوْ بِالْعَامِّيَّةِ فِي الْقُرْآنِ أَوِ السُّنَّةِ أَوِ الْفِقْهِ."
+                text = "السَّلَامُ عَلَيْكُمْ وَرَحْمَةُ اللَّهِ وَبَرَكَاتُهُ. أَهْلاً بِكَ فِي قِسْمِ «اسْأَلِ الشَّيْخَ»؛ اكْتُبْ سُؤَالَكَ بِالفُصْحَى أَوْ بِالْعَامِّيَّةِ فِي الْقُرْآنِ أَوِ السُّنَّةِ أَوِ الْفِقْهِ، وَسَتَصِلُكَ إِجَابَةٌ مُوَثَّقَةٌ وَمُنَسَّقَةٌ."
             )
         )
     )
@@ -116,14 +117,36 @@ class IslamicAiViewModel(
 
         val userMsg = SheikhChatMessage("u_${System.currentTimeMillis()}", isUser = true, text = clean)
         if (!isDeviceConnected()) {
-            _sheikhMessages.value = listOf(userMsg)
-            _sheikhError.value = offlineNoticeMessage("لا يتوفر اتصال بالإنترنت حالياً.")
+            val localMatch = OfflineSheikhKnowledgeBase.findBestMatch(clean)
+            if (localMatch != null) {
+                val botMsg = SheikhChatMessage(
+                    id = "local_${System.currentTimeMillis()}",
+                    isUser = false,
+                    text = OfflineSheikhKnowledgeBase.formatAnswerText(localMatch),
+                    isLocalKnowledgeBase = true,
+                    sourceBadgeAr = "إجابة من قاعدة المعرفة المحلية الموثّقة (دون إنترنت)"
+                )
+                _sheikhMessages.value = listOf(userMsg, botMsg)
+                _sheikhError.value = null
+            } else {
+                _sheikhMessages.value = listOf(userMsg)
+                _sheikhError.value = "لا تتوفر إجابة مطابقة لهذا السؤال في قاعدة المعرفة المحلية المحفوظة. للحصول على إجابة مباشرة من الذكاء الاصطناعي السحابي يُرجى الاتصال بالإنترنت، ولا يتم اختلاق أي فتاوى دون مصدر موثق."
+            }
             return
         }
 
         val botId = "b_${System.currentTimeMillis()}"
         val historySnapshot = sheikhConversationHistory.takeLast(10).toList()
-        _sheikhMessages.value = listOf(userMsg, SheikhChatMessage(botId, isUser = false, text = "..."))
+        _sheikhMessages.value = listOf(
+            userMsg,
+            SheikhChatMessage(
+                id = botId,
+                isUser = false,
+                text = "...",
+                isLocalKnowledgeBase = false,
+                sourceBadgeAr = "إجابة مباشرة من الذكاء الاصطناعي السحابي"
+            )
+        )
         _isSheikhStreaming.value = true
 
         viewModelScope.launch {

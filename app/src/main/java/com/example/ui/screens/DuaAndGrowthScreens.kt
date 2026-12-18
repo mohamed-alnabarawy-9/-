@@ -270,11 +270,6 @@ fun DuaScreen(
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
-                                AiDeliveryModeSelector(
-                                    selectedMode = aiMode,
-                                    onSelectMode = { aiMode = it }
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
                                 Royal3DButton(
                                     text = "ترشيح الأدعية والأحاديث لحاجتي",
                                     icon = Icons.Filled.VolunteerActivism,
@@ -644,29 +639,13 @@ private fun DuaOrnateCard(
             Text(disclaimerNote, color = MutedSandText, fontSize = 11.5.sp)
         }
         Spacer(modifier = Modifier.height(10.dp))
-        SynchronizedSpeechCard(
-            title = "الاستماع المتزامن للدعاء",
-            textToSpeak = if (meaningAr.isNotBlank()) "$arabicText. المعنى: $meaningAr" else arabicText,
-            soundEngine = soundEngine,
-            gender = gender
+        Royal3DButton(
+            text = "حفظ الدعاء",
+            icon = Icons.Filled.BookmarkAdd,
+            goldPrimary = true,
+            onClick = onSave,
+            modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Royal3DButton(
-                text = "سماع سريع",
-                icon = Icons.AutoMirrored.Filled.VolumeUp,
-                goldPrimary = false,
-                onClick = onSpeak,
-                modifier = Modifier.weight(1f)
-            )
-            Royal3DButton(
-                text = "حفظ الدعاء",
-                icon = Icons.Filled.BookmarkAdd,
-                goldPrimary = true,
-                onClick = onSave,
-                modifier = Modifier.weight(1f)
-            )
-        }
     }
 }
 
