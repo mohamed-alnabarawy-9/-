@@ -8,9 +8,12 @@ import com.example.core.ConnectivityState
 import com.example.core.NetworkMonitor
 import com.example.core.NetworkStatus
 import com.example.data.AiIslamicRepository
+import com.example.data.DailyVisualTafsirCache
 import com.example.data.IslamicStaticCatalog
 import com.example.data.QuranNetworkRepository
 import com.example.data.SoundEngine
+import com.example.data.VisualTafsirQuotaManager
+import com.example.data.VisualTafsirQuotaStatus
 import com.example.model.ConceptCorrectionItem
 import com.example.model.DailyFactItem
 import com.example.model.DuaRecommendationResult
@@ -47,7 +50,8 @@ sealed interface AiTaskState<out T> {
 class IslamicAiViewModel(
     private val aiRepository: AiIslamicRepository,
     private val soundEngine: SoundEngine,
-    private val networkMonitor: NetworkMonitor? = null
+    private val networkMonitor: NetworkMonitor? = null,
+    private val visualTafsirQuotaManager: VisualTafsirQuotaManager? = null
 ) : ViewModel() {
 
     private companion object {
@@ -175,6 +179,102 @@ class IslamicAiViewModel(
 
     private val _visualTafsirState = MutableStateFlow<AiTaskState<List<VisualTafsirScene>>>(AiTaskState.Idle)
     val visualTafsirState: StateFlow<AiTaskState<List<VisualTafsirScene>>> = _visualTafsirState.asStateFlow()
+
+    private val _visualTafsirQuotaStatus = MutableStateFlow(
+        VisualTafsirQuotaStatus(
+            canGenerate = true,
+            remainingCooldownMs = 0L,
+            cachedPresentation = null
+        )
+    )
+    val visualTafsirQuotaStatus: StateFlow<VisualTafsirQuotaStatus> = _visualTafsirQuotaStatus.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val status = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                visualTafsirQuotaManager?.getStatus()
+            }
+            if (status != null) {
+                _visualTafsirQuotaStatus.value = status
+                val cached = status.cachedPresentation
+                if (!status.canGenerate && cached != null && cached.scenes.isNotEmpty()) {
+                    _visualTafsirState.value = AiTaskState.Success(cached.scenes)
+                }
+            }
+        }
+    }
+
+    fun refreshVisualTafsirQuota() {
+        viewModelScope.launch {
+            val status = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                visualTafsirQuotaManager?.getStatus()
+            } ?: return@launch
+            _visualTafsirQuotaStatus.value = status
+        }
+    }
+
+    fun generateDailyVisualTafsir() {
+        val status = visualTafsirQuotaManager?.getStatus()
+        if (status != null) {
+            _visualTafsirQuotaStatus.value = status
+            if (!status.canGenerate) {
+                val cached = status.cachedPresentation
+                if (cached != null && cached.scenes.isNotEmpty()) {
+                    _visualTafsirState.value = AiTaskState.Success(cached.scenes)
+                } else {
+                    _visualTafsirState.value = AiTaskState.Error(
+                        "تم استخدام العرض المرئي التوضيحي اليومي؛ يتجدد تلقائياً بعد ${status.formatRemainingCooldownAr()}."
+                    )
+                }
+                return
+            }
+        }
+        if (!isDeviceConnected()) {
+            _visualTafsirState.value = AiTaskState.Error(offlineNoticeMessage("تعذّر إنشاء العرض المرئي التوضيحي اليومي."))
+            return
+        }
+        _visualTafsirState.value = AiTaskState.Loading
+        viewModelScope.launch {
+            try {
+                val nowKey = currentDateKey()
+                val daySeed = (System.currentTimeMillis() / 86_400_000L).toInt()
+                val generated = aiRepository.generateDailyTopicVisualTafsir(
+                    dateKey = nowKey,
+                    daySeed = daySeed
+                )
+                if (generated.scenes.isEmpty()) {
+                    throw IllegalStateException("لم تصل مشاهد كافية للعرض اليومي.")
+                }
+                visualTafsirQuotaManager?.recordSuccessfulGeneration(
+                    topicTitleAr = generated.topicTitleAr,
+                    surahNumber = generated.surahNumber,
+                    surahNameAr = generated.surahNameAr,
+                    scenes = generated.scenes
+                )
+                _visualTafsirQuotaStatus.value = visualTafsirQuotaManager?.getStatus()
+                    ?: VisualTafsirQuotaStatus(
+                        canGenerate = false,
+                        remainingCooldownMs = VisualTafsirQuotaManager.COOLDOWN_MS,
+                        cachedPresentation = DailyVisualTafsirCache(
+                            generatedAtMs = System.currentTimeMillis(),
+                            topicTitleAr = generated.topicTitleAr,
+                            surahNumber = generated.surahNumber,
+                            surahNameAr = generated.surahNameAr,
+                            scenes = generated.scenes
+                        )
+                    )
+                _visualTafsirState.value = AiTaskState.Success(generated.scenes)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Daily visual tafsir timeout", e)
+                _visualTafsirState.value = AiTaskState.Error(friendlyAiError(e, "استغرق تحضير العرض اليومي وقتاً أطول من المعتاد، يُرجى المحاولة مجدداً."))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Daily visual tafsir error", e)
+                _visualTafsirState.value = AiTaskState.Error(friendlyAiError(e, "تعذّر إنشاء العرض المرئي التوضيحي اليومي."))
+            }
+        }
+    }
 
     fun loadVisualTafsir(
         mode: VisualTafsirMode,

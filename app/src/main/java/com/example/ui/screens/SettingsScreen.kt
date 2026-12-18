@@ -31,8 +31,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
@@ -43,7 +41,6 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SettingsVoice
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,7 +77,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
 import com.example.auth.GooglePlayHelper
-import com.example.auth.GoogleUserSession
 import com.example.data.GitHubReleaseUpdate
 import com.example.data.GitHubUpdateManager
 import com.example.data.IslamicStaticCatalog
@@ -121,13 +117,6 @@ fun SettingsScreen(
     savedItems: List<SavedItem>,
     bookmarks: List<QuranBookmark>,
     soundEngine: SoundEngine? = null,
-    googleSession: GoogleUserSession? = null,
-    isAuthBusy: Boolean = false,
-    authNotice: String? = null,
-    onSignInGoogle: () -> Unit = {},
-    onSwitchGoogleAccount: () -> Unit = {},
-    onSignOutGoogle: () -> Unit = {},
-    onDismissAuthNotice: () -> Unit = {},
     onDeleteSavedItem: (String) -> Unit,
     onDeleteBookmark: (Int, Int) -> Unit,
     onOpenSurahAyah: (Int) -> Unit,
@@ -285,86 +274,8 @@ fun SettingsScreen(
                                 )
                             )
                             Text(
-                                text = "تخصيص كامل للهوية، حساب جوجل الاختياري، المحافظات والمواقيت، والقراء والمحفوظات",
+                                text = "تخصيص كامل للهوية، المحافظات والمواقيت، والقراء والمحفوظات",
                                 style = MaterialTheme.typography.bodyMedium.copy(color = SoftChampagne, fontSize = 12.sp)
-                            )
-                        }
-                    }
-                }
-
-                // Optional Non-Blocking Google Account Management Card
-                RoyalCard(borderColor = RoyalGold) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.AccountCircle, contentDescription = null, tint = BrightGold, modifier = Modifier.size(24.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text("حساب جوجل (اختياري بالكامل)", style = MaterialTheme.typography.titleMedium, color = BrightGold)
-                            Text(
-                                text = "لا يؤثر عدم تسجيل الدخول على أي ميزة من القرآن أو الأذكار أو المواقيت أو الدروس.",
-                                color = MutedSandText,
-                                fontSize = 11.5.sp
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    if (googleSession != null) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = EmeraldCardElevated,
-                            border = BorderStroke(1.dp, EmeraldBright),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(googleSession.displayName, color = BrightGold, fontWeight = FontWeight.Bold)
-                                Text(googleSession.email, color = SoftChampagne, fontSize = 12.5.sp)
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Royal3DButton(
-                                text = "تبديل الحساب",
-                                icon = Icons.Filled.SwapHoriz,
-                                goldPrimary = false,
-                                enabled = !isAuthBusy,
-                                testTag = "settings_switch_google_button",
-                                onClick = onSwitchGoogleAccount,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Royal3DButton(
-                                text = "تسجيل الخروج",
-                                icon = Icons.AutoMirrored.Filled.Logout,
-                                goldPrimary = false,
-                                enabled = !isAuthBusy,
-                                testTag = "settings_signout_google_button",
-                                onClick = onSignOutGoogle,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    } else {
-                        Royal3DButton(
-                            text = if (isAuthBusy) "جارٍ التحقق من حساب جوجل..." else "تسجيل الدخول بجوجل (اختياري)",
-                            icon = Icons.Filled.AccountCircle,
-                            goldPrimary = true,
-                            enabled = !isAuthBusy,
-                            testTag = "settings_signin_google_button",
-                            onClick = onSignInGoogle,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    if (authNotice != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = OnyxSurface,
-                            border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.6f)),
-                            modifier = Modifier.fillMaxWidth().clickable { onDismissAuthNotice() }
-                        ) {
-                            Text(
-                                text = "$authNotice (اضغط للإغلاق)",
-                                color = SoftChampagne,
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                                modifier = Modifier.padding(10.dp)
                             )
                         }
                     }

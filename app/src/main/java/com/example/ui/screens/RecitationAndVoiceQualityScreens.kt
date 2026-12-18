@@ -140,6 +140,7 @@ fun RecitationTestScreen(
     gender: UserGender,
     soundEngine: SoundEngine? = null,
     networkStatus: NetworkStatus? = null,
+    onRetryNetworkCheck: (() -> Unit)? = null,
     onSelectSurah: (Int) -> Unit,
     onStartRecording: () -> Boolean,
     onStopRecording: () -> ByteArray?,
@@ -634,7 +635,10 @@ fun RecitationTestScreen(
 
                 if (networkStatus != null) {
                     item {
-                        ConnectivityNoticeBanner(networkStatus = networkStatus)
+                        ConnectivityNoticeBanner(
+                            networkStatus = networkStatus,
+                            onRetryCheck = onRetryNetworkCheck
+                        )
                     }
                 }
 
@@ -781,6 +785,7 @@ fun VoiceQualityScreen(
     gender: UserGender = UserGender.MALE,
     voiceCoachState: AiTaskState<String> = AiTaskState.Idle,
     networkStatus: NetworkStatus? = null,
+    onRetryNetworkCheck: (() -> Unit)? = null,
     onAskVoiceCoach: (question: String, surahName: String, ayahNumber: Int, lastFeedback: String) -> Unit = { _, _, _, _ -> },
     onSelectSurah: (Int) -> Unit,
     onPlayReferenceAyah: (QuranAyah) -> Unit,
@@ -1107,7 +1112,10 @@ fun VoiceQualityScreen(
 
                 if (networkStatus != null) {
                     item {
-                        ConnectivityNoticeBanner(networkStatus = networkStatus)
+                        ConnectivityNoticeBanner(
+                            networkStatus = networkStatus,
+                            onRetryCheck = onRetryNetworkCheck
+                        )
                     }
                 }
 
@@ -1767,11 +1775,11 @@ private fun AyahStepCounter(
         ) {
             Text(label, color = SoftChampagne, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onDecrement, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onDecrement, modifier = Modifier.size(48.dp)) {
                     Text("-", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
                 Text("$value", color = IvoryText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                IconButton(onClick = onIncrement, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onIncrement, modifier = Modifier.size(48.dp)) {
                     Text("+", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
             }

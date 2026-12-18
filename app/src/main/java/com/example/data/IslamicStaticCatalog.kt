@@ -20,7 +20,9 @@ object IslamicStaticCatalog {
         "اللهم اغفر لأمواتنا وأموات المسلمين، وعافهم واعفُ عنهم، وأكرم نزلهم، واجعل قبورهم روضةً من رياض الجنة.\n" +
             "اللهم بارك لصاحب هذا التطبيق ووفّقه لكل خير، واجعل هذا العمل خالصاً لوجهك الكريم وصدقةً جاريةً يُنتفع بها."
 
-    val cities: List<CityLocation> = EgyptCitiesCatalog.allCities
+    val cities: List<CityLocation> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        EgyptCitiesCatalog.allCities
+    }
 
     val reciters: List<ReciterInfo> = listOf(
         ReciterInfo("minshawi", "الشيخ محمد صديق المنشاوي (مرتل)", "مصر", "ترتيل خاشع مؤثر", "Minshawy_Murattal_128kbps"),
@@ -210,7 +212,8 @@ object IslamicStaticCatalog {
         SurahMeta(114, "الناس", 6, "مكية", 604)
     )
 
-    val bundledSurahAyahs: Map<Int, List<QuranAyah>> = mapOf(
+    val bundledSurahAyahs: Map<Int, List<QuranAyah>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        mapOf(
         1 to listOf(
             QuranAyah(1, "الفاتحة", 1, "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ", 1),
             QuranAyah(1, "الفاتحة", 2, "الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ", 1),
@@ -288,6 +291,7 @@ object IslamicStaticCatalog {
             QuranAyah(114, "الناس", 6, "مِنَ الْجِنَّةِ وَالنَّاسِ", 604)
         )
     )
+    }
 
     val conceptCorrections: List<ConceptCorrectionItem> = listOf(
         ConceptCorrectionItem(
@@ -541,13 +545,21 @@ object IslamicStaticCatalog {
         "إدراك الركعة يكون بإدراك الركوع مع الإمام، وما فاتك من صلاة الجماعة تقضيه بعد تسليم الإمام بوقار دون عجلة."
     )
 
-    val duaCategoryPills: List<String> = OfflineTafsirAndDuaCatalog.duaCategories
+    val duaCategoryPills: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        OfflineTafsirAndDuaCatalog.duaCategories
+    }
 
-    val curatedDuas: List<com.example.model.CuratedDua> = OfflineTafsirAndDuaCatalog.enrichedCuratedDuas
+    val curatedDuas: List<com.example.model.CuratedDua> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        OfflineTafsirAndDuaCatalog.enrichedCuratedDuas
+    }
 
-    val bundledSurahTafsir: Map<Int, List<TafsirEntry>> = OfflineTafsirAndDuaCatalog.bundledSurahTafsir
+    val bundledSurahTafsir: Map<Int, List<TafsirEntry>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        OfflineTafsirAndDuaCatalog.bundledSurahTafsir
+    }
 
-    val prayerCurriculumSteps: List<PrayerLessonStep> = PrayerCurriculumCatalog.steps
+    val prayerCurriculumSteps: List<PrayerLessonStep> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        PrayerCurriculumCatalog.steps
+    }
 
     fun getPrayerStepsFor(prayer: com.example.model.ObligatoryPrayerGuide): List<PrayerLessonStep> =
         PrayerCurriculumCatalog.buildPrayerSteps(prayer)

@@ -4,9 +4,6 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.auth.AuthOperationResult
-import com.example.auth.GoogleAuthManager
-import com.example.auth.GoogleUserSession
 import com.example.data.IslamicStaticCatalog
 import com.example.data.PrayerTimeCalculator
 import com.example.data.QuranNetworkRepository
@@ -29,6 +26,7 @@ import com.example.model.UserGender
 import com.example.model.UserProfile
 import com.example.notifications.PrayerReminderScheduler
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +35,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface DataUiState<out T> {
     data object Loading : DataUiState<Nothing>
@@ -95,7 +94,7 @@ class MainUserViewModel(
     private val _selectedSurahNumber = MutableStateFlow(1)
     val selectedSurahNumber: StateFlow<Int> = _selectedSurahNumber.asStateFlow()
 
-    private val _surahAyahs = MutableStateFlow<List<QuranAyah>>(IslamicStaticCatalog.bundledSurahAyahs[1].orEmpty())
+    private val _surahAyahs = MutableStateFlow<List<QuranAyah>>(emptyList())
     val surahAyahs: StateFlow<List<QuranAyah>> = _surahAyahs.asStateFlow()
 
     private val _isSurahLoading = MutableStateFlow(false)
@@ -110,16 +109,6 @@ class MainUserViewModel(
     private val _showPrayerWakeAlert = MutableStateFlow<PrayerTimeEntry?>(null)
     val showPrayerWakeAlert: StateFlow<PrayerTimeEntry?> = _showPrayerWakeAlert.asStateFlow()
 
-    // Optional Google Auth states
-    private val _googleSession = MutableStateFlow<GoogleUserSession?>(GoogleAuthManager.currentSessionOrNull())
-    val googleSession: StateFlow<GoogleUserSession?> = _googleSession.asStateFlow()
-
-    private val _isAuthBusy = MutableStateFlow(false)
-    val isAuthBusy: StateFlow<Boolean> = _isAuthBusy.asStateFlow()
-
-    private val _authNotice = MutableStateFlow<String?>(null)
-    val authNotice: StateFlow<String?> = _authNotice.asStateFlow()
-
     val downloadedAdhanIds: StateFlow<Set<String>> = soundEngine.downloadedAdhanIds
     val downloadingAdhanId: StateFlow<String?> = soundEngine.downloadingAdhanId
 
@@ -129,108 +118,6 @@ class MainUserViewModel(
 
     fun clearStatusFeedback() {
         _statusFeedback.value = null
-    }
-
-    fun clearAuthNotice() {
-        _authNotice.value = null
-    }
-
-    fun attemptSilentGoogleSignIn(context: Context) {
-        viewModelScope.launch {
-            val session = GoogleAuthManager.attemptSilentAutoSignIn(context)
-            if (session != null) {
-                _googleSession.value = session
-                val cur = (profileState.value as? DataUiState.Success)?.data
-                if (cur != null && (cur.signedInEmail != session.email || cur.signedInName != session.displayName)) {
-                    userRepository.saveOrUpdateProfile(
-                        cur.copy(signedInEmail = session.email, signedInName = session.displayName)
-                    )
-                }
-            }
-        }
-    }
-
-    fun signInWithGoogle(context: Context) {
-        if (_isAuthBusy.value) return
-        _authNotice.value = null
-        _isAuthBusy.value = true
-        viewModelScope.launch {
-            try {
-                when (val result = GoogleAuthManager.signInWithGoogleInteractive(context)) {
-                    is AuthOperationResult.Success -> {
-                        _googleSession.value = result.session
-                        val cur = (profileState.value as? DataUiState.Success)?.data ?: UserProfile()
-                        val updatedName = if (cur.displayName.isBlank() || cur.displayName == "مسلم كريم") {
-                            result.session.displayName
-                        } else cur.displayName
-                        userRepository.saveOrUpdateProfile(
-                            cur.copy(
-                                displayName = updatedName,
-                                signedInEmail = result.session.email,
-                                signedInName = result.session.displayName
-                            )
-                        )
-                        _statusFeedback.value = "تم تسجيل الدخول بحساب ${result.session.email} بنجاح."
-                    }
-                    AuthOperationResult.Cancelled -> {
-                        _authNotice.value = "تم إلغاء تسجيل الدخول، ويمكنك مواصلة استخدام التطبيق كاملاً كالمعتاد."
-                    }
-                    is AuthOperationResult.Error -> {
-                        _authNotice.value = result.messageAr
-                    }
-                }
-            } finally {
-                _isAuthBusy.value = false
-            }
-        }
-    }
-
-    fun switchGoogleAccount(context: Context) {
-        if (_isAuthBusy.value) return
-        _authNotice.value = null
-        _isAuthBusy.value = true
-        viewModelScope.launch {
-            try {
-                when (val result = GoogleAuthManager.switchGoogleAccount(context)) {
-                    is AuthOperationResult.Success -> {
-                        _googleSession.value = result.session
-                        updateProfileSettings {
-                            it.copy(
-                                signedInEmail = result.session.email,
-                                signedInName = result.session.displayName
-                            )
-                        }
-                        _statusFeedback.value = "تم تبديل الحساب إلى ${result.session.email}."
-                    }
-                    AuthOperationResult.Cancelled -> {
-                        _authNotice.value = "تم إلغاء تبديل الحساب."
-                    }
-                    is AuthOperationResult.Error -> {
-                        _authNotice.value = result.messageAr
-                    }
-                }
-            } finally {
-                _isAuthBusy.value = false
-            }
-        }
-    }
-
-    fun signOutGoogle(context: Context) {
-        if (_isAuthBusy.value) return
-        _isAuthBusy.value = true
-        viewModelScope.launch {
-            try {
-                GoogleAuthManager.signOut(context)
-                _googleSession.value = null
-                val cur = (profileState.value as? DataUiState.Success)?.data
-                if (cur != null) {
-                    userRepository.saveOrUpdateProfile(cur.copy(signedInEmail = "", signedInName = ""))
-                }
-                _statusFeedback.value = "تم تسجيل الخروج مع بقاء كافة بياناتك محفوظة محلياً."
-            } finally {
-                _isAuthBusy.value = false
-            }
-        }
     }
 
     fun saveOnboardingAndProfile(
@@ -302,7 +189,9 @@ class MainUserViewModel(
         _selectedSurahNumber.value = safeNum
         viewModelScope.launch {
             _isSurahLoading.value = true
-            val ayahs = QuranNetworkRepository.getSurahAyahs(safeNum)
+            val ayahs = withContext(Dispatchers.IO) {
+                QuranNetworkRepository.getSurahAyahs(safeNum)
+            }
             _surahAyahs.value = ayahs
             _isSurahLoading.value = false
         }
@@ -351,8 +240,16 @@ class MainUserViewModel(
 
     val audioProgress: StateFlow<Float> = soundEngine.audioProgress
     val isAudioStreaming: StateFlow<Boolean> = soundEngine.isAudioStreaming
+    val quranPlaybackStatus: StateFlow<com.example.data.QuranPlaybackStatus> = soundEngine.quranPlaybackStatus
+    val playbackError: StateFlow<String?> = soundEngine.playbackError
+    val waveformLevels: StateFlow<List<Float>> = soundEngine.waveformLevels
 
-    fun playAyahRecitation(ayah: QuranAyah, reciter: ReciterInfo, autoContinue: Boolean = false) {
+    fun playAyahRecitation(
+        ayah: QuranAyah,
+        reciter: ReciterInfo,
+        autoContinue: Boolean = false,
+        allowTtsFallback: Boolean = true
+    ) {
         val key = "${ayah.surahNumber}:${ayah.ayahNumber}"
         if (_playingAyahKey.value == key) {
             soundEngine.stopAudioStream()
@@ -377,7 +274,9 @@ class MainUserViewModel(
                 },
                 onErrorFallback = { failedIdx ->
                     _playingAyahKey.value = null
-                    list.getOrNull(failedIdx)?.let { soundEngine.speakArabic(it.text) }
+                    if (allowTtsFallback) {
+                        list.getOrNull(failedIdx)?.let { soundEngine.speakArabic(it.text) }
+                    }
                 }
             )
             return
@@ -390,7 +289,9 @@ class MainUserViewModel(
             onComplete = { _playingAyahKey.value = null },
             onErrorFallback = {
                 _playingAyahKey.value = null
-                soundEngine.speakArabic(ayah.text)
+                if (allowTtsFallback) {
+                    soundEngine.speakArabic(ayah.text)
+                }
             }
         )
     }
@@ -425,7 +326,7 @@ class MainUserViewModel(
         val startAyah = list.firstOrNull { it.ayahNumber == startAyahNumber } ?: list.first()
         val key = "${startAyah.surahNumber}:${startAyah.ayahNumber}"
         if (_playingAyahKey.value != key) {
-            playAyahRecitation(startAyah, reciter, autoContinue = true)
+            playAyahRecitation(startAyah, reciter, autoContinue = true, allowTtsFallback = false)
         } else if (!soundEngine.isAudioStreaming.value) {
             soundEngine.resumeAudioStream()
         }
@@ -437,7 +338,7 @@ class MainUserViewModel(
         val target = list.firstOrNull { it.ayahNumber == ayahNumber } ?: list.first()
         soundEngine.stopAudioStream()
         _playingAyahKey.value = null
-        playAyahRecitation(target, reciter, autoContinue = true)
+        playAyahRecitation(target, reciter, autoContinue = true, allowTtsFallback = false)
     }
 
     fun pauseRecitation() {

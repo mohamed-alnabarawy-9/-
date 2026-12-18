@@ -103,6 +103,7 @@ fun SheikhScreen(
     soundEngine: SoundEngine,
     gender: UserGender = UserGender.MALE,
     networkStatus: NetworkStatus? = null,
+    onRetryNetworkCheck: (() -> Unit)? = null,
     onSendQuestion: (String) -> Unit,
     onSaveAnswer: (String) -> Unit,
     onBack: () -> Unit,
@@ -157,10 +158,11 @@ fun SheikhScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Box(modifier = Modifier.fillMaxWidth().height(145.dp)) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_bg_sheikh_library),
+                            AsyncDrawableImage(
+                                drawableRes = R.drawable.img_bg_sheikh_library,
                                 contentDescription = "مجلس الشيخ والإفتاء",
                                 contentScale = ContentScale.Crop,
+                                targetMaxDimPx = 720,
                                 modifier = Modifier.fillMaxSize()
                             )
                             Box(
@@ -300,7 +302,10 @@ fun SheikhScreen(
 
                 if (networkStatus != null) {
                     item {
-                        ConnectivityNoticeBanner(networkStatus = networkStatus)
+                        ConnectivityNoticeBanner(
+                            networkStatus = networkStatus,
+                            onRetryCheck = onRetryNetworkCheck
+                        )
                     }
                 }
 
@@ -396,6 +401,7 @@ fun HadithScreen(
     soundEngine: SoundEngine,
     gender: UserGender = UserGender.MALE,
     networkStatus: NetworkStatus? = null,
+    onRetryNetworkCheck: (() -> Unit)? = null,
     onQueryHadithAi: (String) -> Unit,
     onSpeakHadith: (String) -> Unit,
     onSaveHadith: (String, String, String) -> Unit,
@@ -549,7 +555,10 @@ fun HadithScreen(
 
                     if (networkStatus != null) {
                         item {
-                            ConnectivityNoticeBanner(networkStatus = networkStatus)
+                            ConnectivityNoticeBanner(
+                                networkStatus = networkStatus,
+                                onRetryCheck = onRetryNetworkCheck
+                            )
                         }
                     }
 

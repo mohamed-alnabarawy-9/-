@@ -96,7 +96,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.IslamicStaticCatalog
+import com.example.data.QuranNetworkRepository
 import com.example.data.SoundEngine
+import com.example.data.VisualTafsirQuotaStatus
 import com.example.model.AiDeliveryMode
 import com.example.model.QuranAyah
 import com.example.model.ReciterInfo
@@ -131,24 +133,6 @@ private enum class TafsirAudioTrack(val labelAr: String) {
     MUTE("صامت")
 }
 
-private data class QuickVideoPreset(
-    val titleAr: String,
-    val surahNum: Int,
-    val ayahNum: Int?,
-    val mode: VisualTafsirMode
-)
-
-private val QUICK_VIDEO_PRESETS = listOf(
-    QuickVideoPreset("سورة الفاتحة كاملة", 1, null, VisualTafsirMode.FULL_SURAH),
-    QuickVideoPreset("آية الكرسي (البقرة ٢٥٥)", 2, 255, VisualTafsirMode.SPECIFIC_AYAH),
-    QuickVideoPreset("سورة يوسف كاملة", 12, null, VisualTafsirMode.FULL_SURAH),
-    QuickVideoPreset("سورة الكهف كاملة", 18, null, VisualTafsirMode.FULL_SURAH),
-    QuickVideoPreset("سورة يس كاملة", 36, null, VisualTafsirMode.FULL_SURAH),
-    QuickVideoPreset("سورة الرحمن كاملة", 55, null, VisualTafsirMode.FULL_SURAH),
-    QuickVideoPreset("سورة الملك كاملة", 67, null, VisualTafsirMode.FULL_SURAH),
-    QuickVideoPreset("سورة الإخلاص كاملة", 112, null, VisualTafsirMode.FULL_SURAH)
-)
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun VisualTafsirScreen(
@@ -157,12 +141,19 @@ fun VisualTafsirScreen(
     ayahsForSurah: List<QuranAyah>,
     profile: UserProfile?,
     visualTafsirState: AiTaskState<List<VisualTafsirScene>>,
+    visualTafsirQuotaStatus: VisualTafsirQuotaStatus = VisualTafsirQuotaStatus(
+        canGenerate = true,
+        remainingCooldownMs = 0L,
+        cachedPresentation = null
+    ),
     surahTafsirState: AiTaskState<List<TafsirEntry>>,
     soundEngine: SoundEngine,
     gender: UserGender = UserGender.MALE,
     onSelectSurah: (Int) -> Unit,
     onLoadRealTafsir: (Int) -> Unit,
-    onRequestVisualTafsir: (VisualTafsirMode, String, Int, Int?, List<QuranAyah>) -> Unit,
+    onGenerateDailyVisualTafsir: () -> Unit,
+    onRefreshQuota: () -> Unit = {},
+    onRequestVisualTafsir: (VisualTafsirMode, String, Int, Int?, List<QuranAyah>) -> Unit = { _, _, _, _, _ -> },
     onPlayRecitation: (QuranAyah, ReciterInfo) -> Unit,
     onSpeakNarrator: (String) -> Unit,
     onStopAudio: () -> Unit,
@@ -170,15 +161,19 @@ fun VisualTafsirScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit = {}
 ) {
-    var activePrimaryTab by remember { mutableIntStateOf(0) } // 0 = التفسير الميسّر الموثق, 1 = العرض المرئي التوضيحي
+    var activePrimaryTab by remember { mutableIntStateOf(0) } // 0 = التفسير الميسّر الموثق, 1 = العرض المرئي التوضيحي اليومي
     var tafsirAiMode by remember { mutableStateOf(AiDeliveryMode.READ) }
-    var chosenMode by remember { mutableStateOf(VisualTafsirMode.FULL_SURAH) }
     var chosenSurahNumber by remember(initialSurahNumber) { mutableIntStateOf(initialSurahNumber) }
-    var chosenAyahInput by remember(initialAyahNumber) { mutableStateOf(initialAyahNumber.toString()) }
     var showSurahModal by remember { mutableStateOf(false) }
 
     LaunchedEffect(chosenSurahNumber) {
         onLoadRealTafsir(chosenSurahNumber)
+    }
+
+    LaunchedEffect(activePrimaryTab) {
+        if (activePrimaryTab == 1) {
+            onRefreshQuota()
+        }
     }
 
     // Video Player Engine State
@@ -198,7 +193,12 @@ fun VisualTafsirScreen(
             ?: IslamicStaticCatalog.reciters.first()
     }
 
-    val targetAyahNum = chosenAyahInput.toIntOrNull()?.coerceIn(1, surahMeta.ayahCount) ?: 1
+    val targetAyahNum = initialAyahNumber.coerceIn(1, surahMeta.ayahCount)
+    val dailySurahNumber = visualTafsirQuotaStatus.cachedPresentation?.surahNumber ?: chosenSurahNumber
+    val dailySurahMeta = remember(dailySurahNumber) {
+        IslamicStaticCatalog.surahs.firstOrNull { it.number == dailySurahNumber }
+            ?: IslamicStaticCatalog.surahs.first()
+    }
     val matchedAyah = ayahsForSurah.firstOrNull {
         it.surahNumber == chosenSurahNumber && it.ayahNumber == targetAyahNum
     } ?: QuranAyah(
@@ -210,14 +210,12 @@ fun VisualTafsirScreen(
     )
 
     val scenes = (visualTafsirState as? AiTaskState.Success)?.data.orEmpty()
-    val currentScene = scenes.getOrNull(activeSceneIdx)
 
-    // Auto-start playback once video scenes load cleanly
+    // Auto-start playback once newly generated scenes load cleanly; allow manual/cached control too
     LaunchedEffect(visualTafsirState) {
         if (visualTafsirState is AiTaskState.Success && visualTafsirState.data.isNotEmpty()) {
             activeSceneIdx = 0
             sceneElapsedSec = 0f
-            isPlaying = true
         } else if (visualTafsirState is AiTaskState.Loading) {
             isPlaying = false
             onStopAudio()
@@ -235,11 +233,11 @@ fun VisualTafsirScreen(
                 }
                 TafsirAudioTrack.QURAN -> {
                     onStopAudio()
-                    val sceneAyahNum = Regex("\\d+").find(scene.ayahRange)?.value?.toIntOrNull()
-                        ?: if (chosenMode == VisualTafsirMode.SPECIFIC_AYAH) targetAyahNum else 1
-                    val ayahForAudio = ayahsForSurah.firstOrNull {
-                        it.surahNumber == chosenSurahNumber && it.ayahNumber == sceneAyahNum
-                    } ?: matchedAyah
+                    val sceneAyahNum = Regex("\\d+").find(scene.ayahRange)?.value?.toIntOrNull() ?: 1
+                    val dailyAyahs = QuranNetworkRepository.getSurahAyahs(dailySurahNumber)
+                    val ayahForAudio = dailyAyahs.firstOrNull {
+                        it.ayahNumber == sceneAyahNum
+                    } ?: dailyAyahs.firstOrNull() ?: matchedAyah
                     onPlayRecitation(ayahForAudio, currentReciter)
                 }
                 TafsirAudioTrack.MUTE -> Unit
@@ -396,8 +394,9 @@ fun VisualTafsirScreen(
                         }
                         is AiTaskState.Success -> {
                             val entries = surahTafsirState.data
-                            var selectedTafsirAyah by remember(entries, chosenSurahNumber) {
-                                mutableIntStateOf(entries.firstOrNull()?.ayahNumber ?: 1)
+                            var selectedTafsirAyah by remember(entries, chosenSurahNumber, initialAyahNumber) {
+                                val preferred = entries.firstOrNull { it.ayahNumber == initialAyahNumber }?.ayahNumber
+                                mutableIntStateOf(preferred ?: entries.firstOrNull()?.ayahNumber ?: 1)
                             }
                             if (entries.isNotEmpty()) {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -498,7 +497,7 @@ fun VisualTafsirScreen(
                         AiTaskState.Idle -> Unit
                     }
                 } else {
-                    // Truthful educational framing for Storyboard Visual Tafsir
+                    // Truthful educational framing for Daily Storyboard Visual Tafsir
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = OnyxElevated,
@@ -506,7 +505,7 @@ fun VisualTafsirScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "تنويه علمي: العرض المرئي التوضيحي يقدّم مشاهد طبيعية ورمزية نورانية متسلسلة مع التفسير الصوتي الموثق للمساعدة على التدبر، ولا يدّعي تصوير أحداث تاريخية أو تمثيل أشخاص الأنبياء.",
+                            text = "تنويه علمي: العرض المرئي التوضيحي اليومي يقدّم مشاهد طبيعية ورمزية نورانية متسلسلة مع التفسير الصوتي الموثق للمساعدة على التدبر، ولا يدّعي تصوير أحداث تاريخية أو تمثيل أشخاص الأنبياء.",
                             color = SoftChampagne,
                             fontSize = 12.sp,
                             lineHeight = 19.sp,
@@ -514,245 +513,137 @@ fun VisualTafsirScreen(
                         )
                     }
 
-                // 1. Video Setup & Scope Selection Studio
-                RoyalCard(borderColor = BrightGold) {
-                    Text(
-                        text = "اختر نطاق التفسير المرئي",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = BrightGold
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    // 1. Focused Daily Visual Tafsir Studio Card (One Successful Generation per 24 Hours)
+                    val cachedDaily = visualTafsirQuotaStatus.cachedPresentation
+                    val canGenerateDaily = visualTafsirQuotaStatus.canGenerate
+                    val isDailyLoading = visualTafsirState is AiTaskState.Loading
 
-                    // Mode Toggle: Full Surah vs Specific Ayah
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        VisualTafsirMode.entries.forEach { mode ->
-                            val selected = mode == chosenMode
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (selected) RoyalGold else OnyxElevated,
-                                border = BorderStroke(1.2.dp, if (selected) BrightGold else DeepBronzeGold),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { chosenMode = mode }
-                                    .testTag("tafsir_mode_${mode.name.lowercase()}")
-                            ) {
-                                Text(
-                                    text = if (mode == VisualTafsirMode.FULL_SURAH) "السورة كاملة" else "آية معينة",
-                                    color = if (selected) ObsidianBlack else IvoryText,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 11.dp, horizontal = 6.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Surah & Optional Ayah Input
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = OnyxElevated,
-                            border = BorderStroke(1.dp, RoyalGold),
-                            modifier = Modifier
-                                .weight(1.3f)
-                                .clickable { showSurahModal = true }
-                                .testTag("tafsir_surah_picker")
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text("السورة المختارة (١١٤ سورة)", fontSize = 11.sp, color = MutedSandText)
-                                Text(
-                                    text = "سورة ${surahMeta.nameAr} (${surahMeta.ayahCount} آية)",
-                                    color = BrightGold,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        if (chosenMode == VisualTafsirMode.SPECIFIC_AYAH) {
-                            OutlinedTextField(
-                                value = chosenAyahInput,
-                                onValueChange = { v -> chosenAyahInput = v.filter { it.isDigit() }.take(3) },
-                                label = { Text("الآية (1-${surahMeta.ayahCount})") },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.9f),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = RoyalGold,
-                                    unfocusedBorderColor = DeepBronzeGold,
-                                    focusedTextColor = IvoryText,
-                                    unfocusedTextColor = IvoryText
-                                )
-                            )
-                        }
-                    }
-
-                    // Quick Ayah Chips when in SPECIFIC_AYAH mode
-                    if (chosenMode == VisualTafsirMode.SPECIFIC_AYAH && ayahsForSurah.isNotEmpty() && ayahsForSurah.firstOrNull()?.surahNumber == chosenSurahNumber) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(ayahsForSurah.take(40)) { a ->
-                                val isSel = a.ayahNumber == targetAyahNum
-                                FilterChip(
-                                    selected = isSel,
-                                    onClick = { chosenAyahInput = a.ayahNumber.toString() },
-                                    label = { Text("آية ${a.ayahNumber}", fontSize = 12.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = RoyalGold,
-                                        selectedLabelColor = ObsidianBlack,
-                                        containerColor = OnyxSurface,
-                                        labelColor = IvoryText
-                                    )
-                                )
-                            }
-                        }
+                    RoyalCard(borderColor = BrightGold) {
+                        Text(
+                            text = "العرض المرئي التوضيحي اليومي",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = BrightGold
+                        )
                         Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (canGenerateDaily) {
+                                "يختار المعلّم الذكي تلقائياً قصةً أو موضوعاً قرآنياً ملهماً لليوم ويُنتج له مشاهد مرئية متسلسلة بالتشكيل الصحيح والشرح الصوتي. يُتاح توليد عرض جديد مرة واحدة كل ٢٤ ساعة."
+                            } else {
+                                val topicText = cachedDaily?.topicTitleAr?.ifBlank { "موضوع اليوم القرآني" } ?: "موضوع اليوم القرآني"
+                                val surahText = cachedDaily?.surahNameAr?.takeIf { it.isNotBlank() }?.let { " — سورة $it" }.orEmpty()
+                                "موضوع اليوم المختار: «$topicText»$surahText"
+                            },
+                            color = IvoryText,
+                            fontSize = 13.5.sp,
+                            lineHeight = 21.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = OnyxElevated,
-                            border = BorderStroke(0.9.dp, DeepBronzeGold),
-                            modifier = Modifier.fillMaxWidth()
+                            color = OnyxSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (canGenerateDaily) EmeraldBright else RoyalGold.copy(alpha = 0.7f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("visual_tafsir_quota_status")
                         ) {
                             Text(
-                                text = "${matchedAyah.text} ﴿${matchedAyah.ayahNumber}﴾",
-                                fontFamily = AmiriFontFamily,
-                                fontSize = 18.sp,
-                                lineHeight = 30.sp,
-                                color = SoftChampagne,
+                                text = if (canGenerateDaily) {
+                                    "العرض اليومي متاح الآن (محاولات الإخفاق لا تستهلك رصيد اليوم)"
+                                } else {
+                                    "تم إنشاء عرض اليوم بنجاح • يتجدد العرض القادم بعد ${visualTafsirQuotaStatus.formatRemainingCooldownAr()}"
+                                },
+                                color = if (canGenerateDaily) EmeraldBright else BrightGold,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(10.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                         }
-                    }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("مختارات سريعة جاهزة للتشغيل:", color = MutedSandText, fontSize = 12.sp)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(QUICK_VIDEO_PRESETS) { preset ->
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = OnyxSurface,
-                                border = BorderStroke(1.dp, DeepBronzeGold),
-                                modifier = Modifier.clickable {
-                                    chosenMode = preset.mode
-                                    chosenSurahNumber = preset.surahNum
-                                    if (preset.ayahNum != null) {
-                                        chosenAyahInput = preset.ayahNum.toString()
-                                    }
-                                    onSelectSurah(preset.surahNum)
-                                    val meta = IslamicStaticCatalog.surahs.first { it.number == preset.surahNum }
-                                    onRequestVisualTafsir(
-                                        preset.mode,
-                                        meta.nameAr,
-                                        meta.number,
-                                        preset.ayahNum,
-                                        emptyList()
-                                    )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Royal3DButton(
+                            text = when {
+                                isDailyLoading -> "جارٍ إعداد العرض اليومي..."
+                                !canGenerateDaily && scenes.isNotEmpty() -> "إعادة تشغيل عرض اليوم المحفوظ"
+                                else -> "توليد وتشغيل العرض المرئي اليومي"
+                            },
+                            icon = if (!canGenerateDaily && scenes.isNotEmpty()) Icons.Filled.PlayArrow else Icons.Filled.AutoAwesome,
+                            enabled = !isDailyLoading && (canGenerateDaily || scenes.isNotEmpty()),
+                            testTag = "generate_visual_tafsir_button",
+                            onClick = {
+                                if (!canGenerateDaily && scenes.isNotEmpty()) {
+                                    activeSceneIdx = 0
+                                    sceneElapsedSec = 0f
+                                    isPlaying = true
+                                } else {
+                                    onGenerateDailyVisualTafsir()
                                 }
-                            ) {
-                                Text(
-                                    text = preset.titleAr,
-                                    color = BrightGold,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Royal3DButton(
-                        text = if (chosenMode == VisualTafsirMode.FULL_SURAH) {
-                            "إنتاج وتشغيل فيديو سورة ${surahMeta.nameAr} كاملة"
-                        } else {
-                            "تشغيل فيديو تفسير الآية $targetAyahNum"
-                        },
-                        icon = Icons.Filled.AutoAwesome,
-                        testTag = "generate_visual_tafsir_button",
-                        onClick = {
-                            onRequestVisualTafsir(
-                                chosenMode,
-                                surahMeta.nameAr,
-                                surahMeta.number,
-                                if (chosenMode == VisualTafsirMode.SPECIFIC_AYAH) targetAyahNum else null,
-                                ayahsForSurah
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                // 2. Video Player & Storyboard Area
-                when (visualTafsirState) {
-                    AiTaskState.Idle -> {
-                        IllustrativeConceptBanner(
-                            drawableRes = R.drawable.img_bg_tafsir_cosmos,
-                            title = "مسرح الفيديو القرآني الموثق",
-                            subtitle = "اختر أي سورة كاملة أو آية محددة لإنتاج مشاهد تفسير مرئية متسلسلة مع التلاوة والشرح الصوتي المنطوق والالتزام التام بالأدب الشرعي.",
-                            accentColor = BrightGold
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
 
-                    AiTaskState.Loading -> {
-                        RoyalCard(borderColor = BrightGold) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 22.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(40.dp))
-                                Spacer(modifier = Modifier.height(14.dp))
-                                Text(
-                                    text = if (chosenMode == VisualTafsirMode.FULL_SURAH) {
-                                        "جارٍ إخراج فيديو التفسير المرئي لسورة ${surahMeta.nameAr} كاملة..."
-                                    } else {
-                                        "جارٍ إخراج فيديو التفسير المرئي للآية $targetAyahNum..."
-                                    },
-                                    color = BrightGold,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "يتم تجهيز المشاهد المتسلسلة، الرمزية النورانية، والشرح الصوتي الموثق",
-                                    color = MutedSandText,
-                                    fontSize = 12.sp,
-                                    textAlign = TextAlign.Center
-                                )
+                    // 2. Video Player & Storyboard Area
+                    when (visualTafsirState) {
+                        AiTaskState.Idle -> {
+                            IllustrativeConceptBanner(
+                                drawableRes = R.drawable.img_bg_tafsir_cosmos,
+                                title = "مسرح الفيديو القرآني اليومي",
+                                subtitle = "اضغط الزر بالأعلى ليختار المعلّم الذكي قصةً أو آياتٍ للتدبر اليومي مع مشاهد بصرية وشرح صوتي مشكول.",
+                                accentColor = BrightGold
+                            )
+                        }
+
+                        AiTaskState.Loading -> {
+                            RoyalCard(borderColor = BrightGold) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 22.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    CircularProgressIndicator(color = BrightGold, modifier = Modifier.size(40.dp))
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Text(
+                                        text = "جارٍ اختيار موضوع اليوم وإخراج مشاهد التفسير المرئي...",
+                                        color = BrightGold,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "يتم تجهيز المشاهد المتسلسلة، الرمزية النورانية، والشرح الصوتي الموثق",
+                                        color = MutedSandText,
+                                        fontSize = 12.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    is AiTaskState.Error -> {
-                        RoyalCard(borderColor = ErrorCrimson) {
-                            Text(visualTafsirState.message, color = ErrorCrimson)
+                        is AiTaskState.Error -> {
+                            RoyalCard(borderColor = ErrorCrimson) {
+                                Text(visualTafsirState.message, color = ErrorCrimson)
+                            }
                         }
-                    }
 
-                    is AiTaskState.Success -> {
-                        val sceneList = visualTafsirState.data
-                        val safeIdx = activeSceneIdx.coerceIn(0, (sceneList.size - 1).coerceAtLeast(0))
-                        val scene = sceneList[safeIdx]
+                        is AiTaskState.Success -> {
+                            val sceneList = visualTafsirState.data
+                            val safeIdx = activeSceneIdx.coerceIn(0, (sceneList.size - 1).coerceAtLeast(0))
+                            val scene = sceneList[safeIdx]
 
-                        VisualTafsirVideoPlayerCard(
-                            surahName = surahMeta.nameAr,
-                            scenes = sceneList,
-                            activeIndex = safeIdx,
-                            sceneElapsedSec = sceneElapsedSec,
-                            isPlaying = isPlaying,
-                            audioTrack = audioTrack,
+                            VisualTafsirVideoPlayerCard(
+                                surahName = dailySurahMeta.nameAr,
+                                scenes = sceneList,
+                                activeIndex = safeIdx,
+                                sceneElapsedSec = sceneElapsedSec,
+                                isPlaying = isPlaying,
+                                audioTrack = audioTrack,
                             onTogglePlay = {
                                 if (!isPlaying && safeIdx == sceneList.lastIndex && sceneElapsedSec >= scene.durationSeconds - 0.2f) {
                                     activeSceneIdx = 0
@@ -792,9 +683,9 @@ fun VisualTafsirScreen(
                             onSpeakSummary = { onSpeakNarrator(scene.narrationScript.ifBlank { scene.tafsirSummary }) },
                             onSaveScene = {
                                 onSaveTafsir(
-                                    "تفسير ${surahMeta.nameAr} (${scene.ayahRange})",
+                                    "تفسير ${dailySurahMeta.nameAr} (${scene.ayahRange})",
                                     "${scene.ayahArabicText}\n\n${scene.tafsirSummary}",
-                                    "التفسير المرئي — سورة ${surahMeta.nameAr}"
+                                    "التفسير المرئي — سورة ${dailySurahMeta.nameAr}"
                                 )
                             }
                         )
@@ -913,7 +804,7 @@ fun VisualTafsirScreen(
         }.trim()
 
         CinematicLandscapeVideoEditOverlay(
-            headerTitle = "التفسير المرئي • سورة ${surahMeta.nameAr}",
+            headerTitle = "التفسير المرئي • سورة ${dailySurahMeta.nameAr}",
             sceneIndexBadge = "مشهد ${safeIdx + 1} من ${scenes.size} (${scene.ayahRange})",
             currentArabicText = sceneTextForEdit.ifBlank { scene.sceneTitle },
             secondaryCaption = scene.narrationScript.ifBlank { scene.sceneTitle },
@@ -1009,7 +900,6 @@ fun VisualTafsirScreen(
                                 .fillMaxWidth()
                                 .clickable {
                                     chosenSurahNumber = meta.number
-                                    chosenAyahInput = "1"
                                     onSelectSurah(meta.number)
                                     showSurahModal = false
                                 }
@@ -1289,10 +1179,11 @@ private fun AnimatedCinemaViewport(
             .background(ObsidianBlack)
     ) {
         // 1. Moving Ken Burns Scenery Backdrop
-        Image(
-            painter = painterResource(id = backdropRes),
+        AsyncDrawableImage(
+            drawableRes = backdropRes,
             contentDescription = scene.sceneTitle,
             contentScale = ContentScale.Crop,
+            targetMaxDimPx = 1080,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {

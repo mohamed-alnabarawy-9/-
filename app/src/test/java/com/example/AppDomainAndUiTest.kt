@@ -1,51 +1,74 @@
 package com.example
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
-import com.example.auth.GoogleAuthManager
-import com.example.core.AppCheckProviderMode
-import com.example.core.resolveAppCheckProviderMode
-import com.example.data.IslamicStaticCatalog
-import com.example.data.PrayerTimeCalculator
-import com.example.data.QuranNetworkRepository
-import com.example.data.SoundEngine
-import com.example.data.UserRepository
-import java.io.File
-import com.example.data.local.AppRoomDatabase
-import com.example.model.AppSection
-import com.example.model.CityLocation
-import com.example.model.PrayerCalcMethod
-import com.example.model.QuranAyah
-import com.example.model.QuranBookmark
-import com.example.model.HighlightColor
-import com.example.model.SavedCategory
 import android.app.AlarmManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
 import com.example.auth.GooglePlayHelper
 import com.example.core.AiErrorCategory
 import com.example.core.AiErrorClassifier
+import com.example.core.AppCheckProviderMode
+import com.example.core.ConnectivityState
+import com.example.core.NetworkStatus
+import com.example.core.resolveAppCheckProviderMode
+import com.example.data.IslamicStaticCatalog
+import com.example.data.PrayerCurriculumCatalog
+import com.example.data.PrayerTimeCalculator
+import com.example.data.QuranNetworkRepository
+import com.example.data.QuranPlaybackStatus
+import com.example.data.QuranTajweedAnnotator
+import com.example.data.SoundEngine
+import com.example.data.TajweedRuleType
+import com.example.data.UserRepository
+import com.example.data.VisualTafsirQuotaManager
+import com.example.data.local.AppRoomDatabase
+import com.example.model.AppSection
+import com.example.model.HighlightColor
 import com.example.model.ObligatoryPrayerGuide
+import com.example.model.PrayerCalcMethod
+import com.example.model.QuranAyah
+import com.example.model.SavedCategory
+import com.example.model.UserGender
+import com.example.model.UserProfile
+import com.example.model.VisualTafsirScene
 import com.example.model.VoiceGenderMode
 import com.example.notifications.AdhanAlertActivity
 import com.example.notifications.AdhanPlaybackService
 import com.example.notifications.BootCompletedReceiver
 import com.example.notifications.PrayerAlarmReceiver
 import com.example.notifications.PrayerReminderScheduler
+import com.example.ui.screens.ConnectivityNoticeBanner
+import com.example.ui.screens.DailyGrowthScreen
+import com.example.ui.screens.HomeDashboardScreen
+import com.example.ui.screens.ImmersiveVerticalQuranOverlay
+import com.example.ui.screens.LearnPrayerScreen
+import com.example.ui.screens.QuranScreen
 import com.example.ui.screens.parseArabicReadingSections
+import com.example.ui.screens.resolvePrayerStepDrawable
+import com.example.ui.theme.AldeenAlIslamiTheme
+import com.example.viewmodel.AiTaskState
 import com.example.viewmodel.MainUserViewModel
-import com.example.model.UserGender
-import com.example.model.UserProfile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.Calendar
@@ -54,6 +77,9 @@ import java.util.TimeZone
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class AppDomainAndUiTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     @Test
     fun `egypt catalog contains all 27 governorates and at least 80 cities with Cairo timezone`() {
@@ -383,7 +409,7 @@ class AppDomainAndUiTest {
     }
 
     @Test
-    fun `sound engine exit cleanup and unauthenticated google session fallback are safe`() {
+    fun `sound engine exit cleanup and recaptcha resource check are safe`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val soundEngine = SoundEngine(context)
         try {
@@ -391,13 +417,10 @@ class AppDomainAndUiTest {
             assertFalse(soundEngine.isRecording.value)
             assertFalse(soundEngine.isSpeaking.value)
             assertFalse(soundEngine.isAudioStreaming.value)
+            assertEquals(QuranPlaybackStatus.IDLE, soundEngine.quranPlaybackStatus.value)
         } finally {
             soundEngine.release()
         }
-
-        // GoogleAuthManager must never crash or throw when FirebaseAuth is uninitialized/signed-out in offline tests
-        val session = GoogleAuthManager.currentSessionOrNull()
-        assertEquals(null, session)
 
         // Release reCAPTCHA site key must exist in resources for production App Check
         val resId = context.resources.getIdentifier("recaptcha_site_key", "string", context.packageName)
@@ -695,5 +718,411 @@ class AppDomainAndUiTest {
         assertTrue(sections[1].isEvidence)
         assertTrue(sections[1].bodyLines.joinToString(" ").contains("﴿أَقِمِ الصَّلَاةَ لِذِكْرِي﴾"))
         assertTrue(sections[2].isPractical)
+    }
+
+    @Test
+    fun `sound engine waveform reacts to playback state and resets flat cleanly on pause or stop`() {
+        val playingA = SoundEngine.computeWaveformBarsForState(QuranPlaybackStatus.PLAYING, positionMs = 250)
+        val playingB = SoundEngine.computeWaveformBarsForState(QuranPlaybackStatus.PLAYING, positionMs = 700)
+        assertEquals(SoundEngine.WAVEFORM_BAR_COUNT, playingA.size)
+        assertTrue(playingA.any { it > 0.25f })
+        assertNotEquals(playingA, playingB)
+
+        val paused = SoundEngine.computeWaveformBarsForState(QuranPlaybackStatus.PAUSED, positionMs = 500)
+        assertEquals(SoundEngine.WAVEFORM_BAR_COUNT, paused.size)
+        assertTrue(paused.all { it == 0.08f })
+
+        val idle = SoundEngine.computeWaveformBarsForState(QuranPlaybackStatus.IDLE, positionMs = 0)
+        val completed = SoundEngine.computeWaveformBarsForState(QuranPlaybackStatus.COMPLETED, positionMs = 0)
+        val error = SoundEngine.computeWaveformBarsForState(QuranPlaybackStatus.ERROR, positionMs = 0)
+        assertTrue(idle.all { it == 0f })
+        assertTrue(completed.all { it == 0f })
+        assertTrue(error.all { it == 0f })
+
+        // FFT conversion produces symmetrical normalized 25 bars
+        val sampleFft = ByteArray(128) { idx -> if (idx % 2 == 0) 60 else 25 }
+        val fftBars = SoundEngine.computeWaveformBarsFromFft(sampleFft)
+        assertEquals(SoundEngine.WAVEFORM_BAR_COUNT, fftBars.size)
+        assertEquals(fftBars.first(), fftBars.last(), 0.001f)
+        assertTrue(fftBars.all { it in 0.05f..1f })
+    }
+
+    @Test
+    fun `daily visual tafsir quota persists 24h cooldown across restarts and ignores failures`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefsName = "test_visual_tafsir_quota_${System.nanoTime()}"
+        var fakeClockMs = 1_700_000_000_000L
+
+        val initialManager = VisualTafsirQuotaManager(
+            context = context,
+            prefsName = prefsName,
+            nowProvider = { fakeClockMs }
+        )
+        assertTrue(initialManager.canGenerateNow())
+        assertEquals(0L, initialManager.remainingCooldownMs())
+
+        // Failed / empty generation must NEVER consume quota
+        assertFalse(initialManager.recordSuccessfulGeneration("موضوع فاشل", 18, "الكهف", emptyList()))
+        assertTrue(initialManager.canGenerateNow())
+
+        val validScenes = listOf(
+            VisualTafsirScene(
+                sceneIndex = 1,
+                ayahRange = "١ - ١٠",
+                ayahArabicText = "الْحَمْدُ لِلَّهِ الَّذِي أَنزَلَ عَلَىٰ عَبْدِهِ الْكِتَابَ",
+                sceneTitle = "نزول الكتاب المبين",
+                backdropMood = "DAWN_SKY",
+                visualMotif = "REVELATION_DAWN",
+                durationSeconds = 12,
+                narrationScript = "شَرْحٌ مَيْسَّرٌ لِنِعْمَةِ الْقُرْآنِ.",
+                prophetLightSymbolism = "",
+                elementLabels = listOf("نور الهداية"),
+                characterDialogues = emptyList(),
+                tafsirSummary = "الحمد لله الذي أنزل القرآن هدىً للناس."
+            )
+        )
+        assertTrue(initialManager.recordSuccessfulGeneration("قصة أصحاب الكهف", 18, "الكهف", validScenes))
+
+        // Simulate app restart after 6 hours -> persisted block must still hold with 18h left
+        fakeClockMs += 6L * 60L * 60L * 1000L
+        val restartedManager = VisualTafsirQuotaManager(
+            context = context,
+            prefsName = prefsName,
+            nowProvider = { fakeClockMs }
+        )
+        val midStatus = restartedManager.getStatus()
+        assertFalse(midStatus.canGenerate)
+        assertEquals(18L * 60L * 60L * 1000L, midStatus.remainingCooldownMs)
+        assertEquals("قصة أصحاب الكهف", midStatus.cachedPresentation?.topicTitleAr)
+        assertEquals(18, midStatus.cachedPresentation?.surahNumber)
+        assertEquals(1, midStatus.cachedPresentation?.scenes?.size)
+
+        // Advance past remaining 18 hours + 1 second -> unlocked again
+        fakeClockMs += (18L * 60L * 60L * 1000L) + 1_000L
+        assertTrue(restartedManager.canGenerateNow())
+        assertEquals(0L, restartedManager.remainingCooldownMs())
+    }
+
+    @Test
+    fun `connectivity notice banner stays hidden on unvalidated active interfaces and displays only when offline`() {
+        val currentStatus = androidx.compose.runtime.mutableStateOf(
+            NetworkStatus(
+                state = ConnectivityState.UNVALIDATED_NETWORK,
+                hasInternetCapability = true,
+                isValidated = false,
+                transportLabelAr = "واي فاي"
+            )
+        )
+        composeRule.setContent {
+            AldeenAlIslamiTheme {
+                ConnectivityNoticeBanner(networkStatus = currentStatus.value)
+            }
+        }
+        composeRule.onNodeWithText("أنت الآن دون اتصال بالإنترنت", substring = true).assertDoesNotExist()
+
+        currentStatus.value = NetworkStatus(
+            state = ConnectivityState.OFFLINE,
+            hasInternetCapability = false,
+            isValidated = false,
+            transportLabelAr = "غير متصل"
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("أنت الآن دون اتصال بالإنترنت", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `immersive portrait quran overlay hides verse text and displays neutral reciter and waveform controls`() {
+        val reciter = IslamicStaticCatalog.reciters.first()
+        composeRule.setContent {
+            AldeenAlIslamiTheme {
+                ImmersiveVerticalQuranOverlay(
+                    reciter = reciter,
+                    waveformLevels = List(SoundEngine.WAVEFORM_BAR_COUNT) { 0.45f },
+                    playbackStatus = QuranPlaybackStatus.PLAYING,
+                    playbackError = null,
+                    onStartPlayback = {},
+                    onTogglePlay = {},
+                    onPrevious = {},
+                    onNext = {},
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vertical_quran_close_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("vertical_quran_basmala").assertIsDisplayed()
+        composeRule.onNodeWithTag("vertical_quran_reciter_panel").assertIsDisplayed()
+        composeRule.onNodeWithText(reciter.nameAr).assertIsDisplayed()
+        composeRule.onNodeWithTag("vertical_quran_waveform").assertIsDisplayed()
+        composeRule.onNodeWithTag("vertical_quran_prev_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("vertical_quran_play_pause_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("vertical_quran_next_button").assertIsDisplayed()
+
+        // Strict invariant: no verse text, Surah name, or ayah counter
+        composeRule.onNodeWithText("سورة الفاتحة", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("الْحَمْدُ لِلَّهِ رَبِّ", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `home dashboard renders three distinct sections separated by thin gold dividers and 4 upper shortcuts`() {
+        val cairo = IslamicStaticCatalog.cities.first { it.cityAr == "القاهرة" }
+        val prayers = PrayerTimeCalculator.calculateDailyPrayers(
+            latitude = cairo.lat,
+            longitude = cairo.lon,
+            calendar = Calendar.getInstance(TimeZone.getTimeZone("Africa/Cairo")),
+            method = PrayerCalcMethod.EGYPTIAN_SURVEY,
+            manualOffsets = emptyList(),
+            timeZoneId = cairo.timeZoneId
+        )
+        composeRule.setContent {
+            AldeenAlIslamiTheme {
+                HomeDashboardScreen(
+                    profile = UserProfile(displayName = "مصطفى", onboardingCompleted = true),
+                    prayers = prayers,
+                    onOpenSettings = {},
+                    onNavigateSection = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("home_section_upper").assertIsDisplayed()
+        composeRule.onNodeWithTag("tile_quran").assertIsDisplayed()
+        composeRule.onNodeWithTag("tile_sheikh").assertIsDisplayed()
+        composeRule.onNodeWithTag("tile_prayers").assertIsDisplayed()
+        composeRule.onNodeWithTag("tile_learn_prayer").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_divider_1"))
+        composeRule.onNodeWithTag("home_divider_1").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_section_middle"))
+        composeRule.onNodeWithTag("home_section_middle").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_divider_2"))
+        composeRule.onNodeWithTag("home_divider_2").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_section_lower"))
+        composeRule.onNodeWithTag("home_section_lower").assertIsDisplayed()
+    }
+
+    @Test
+    fun `learn prayer screen renders continuous vertical steps with unique illustrations and no horizontal step tabs`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val soundEngine = SoundEngine(context)
+        try {
+            composeRule.setContent {
+                AldeenAlIslamiTheme {
+                    LearnPrayerScreen(
+                        soundEngine = soundEngine,
+                        gender = UserGender.MALE,
+                        prayerGuidanceMessages = emptyList(),
+                        isPrayerGuidanceStreaming = false,
+                        prayerGuidanceError = null,
+                        onAskPrayerGuidance = { _, _ -> },
+                        onSaveLesson = {},
+                        onBack = {}
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("learn_header_controls").assertIsDisplayed()
+            composeRule.onNodeWithTag("learn_mode_tabs").assertIsDisplayed()
+
+            // Horizontal step tabs and prev/next step chrome must no longer exist
+            composeRule.onNodeWithTag("prayer_step_1").assertDoesNotExist()
+            composeRule.onNodeWithTag("learn_prev_step_button").assertDoesNotExist()
+            composeRule.onNodeWithTag("learn_next_step_button").assertDoesNotExist()
+
+            // Vertical step cards and per-step audio buttons should render continuously when scrolled
+            composeRule.onNodeWithTag("learn_prayer_vertical_list").performScrollToNode(hasTestTag("learn_step_card_1"))
+            composeRule.onNodeWithTag("learn_step_card_1").assertIsDisplayed()
+            composeRule.onNodeWithTag("learn_step_audio_1").performScrollTo().assertIsDisplayed()
+
+            composeRule.onNodeWithTag("learn_prayer_vertical_list").performScrollToNode(hasTestTag("learn_step_card_2"))
+            composeRule.onNodeWithTag("learn_step_card_2").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("learn_prayer_vertical_list").performScrollToNode(hasTestTag("learn_step_card_3"))
+            composeRule.onNodeWithTag("learn_step_card_3").assertIsDisplayed()
+
+            // Unique drawable resolution across full curriculum and separated Ruku/I'tidal + Sujud/Jalsa steps
+            val uniqueDrawables = PrayerCurriculumCatalog.steps
+                .map { resolvePrayerStepDrawable(it.illustrationKey) }
+                .toSet()
+            assertTrue("Expected distinct illustrations per curriculum step", uniqueDrawables.size >= 14)
+
+            val fajrSteps = PrayerCurriculumCatalog.buildPrayerSteps(ObligatoryPrayerGuide.FAJR)
+            assertTrue(fajrSteps.any { it.illustrationKey == "itidal" })
+            assertTrue(fajrSteps.any { it.illustrationKey == "jalsa" })
+        } finally {
+            soundEngine.release()
+        }
+    }
+
+    @Test
+    fun `connectivity notice retry button invokes callback and daily growth wird card triggers planner`() {
+        val cairo = IslamicStaticCatalog.cities.first { it.cityAr == "القاهرة" }
+        val prayers = PrayerTimeCalculator.calculateDailyPrayers(
+            latitude = cairo.lat,
+            longitude = cairo.lon,
+            calendar = Calendar.getInstance(TimeZone.getTimeZone("Africa/Cairo")),
+            method = PrayerCalcMethod.EGYPTIAN_SURVEY,
+            manualOffsets = emptyList(),
+            timeZoneId = cairo.timeZoneId
+        )
+        var retried = false
+        var plannedGoal = ""
+
+        composeRule.setContent {
+            AldeenAlIslamiTheme {
+                DailyGrowthScreen(
+                    city = cairo.cityAr,
+                    timeZoneId = cairo.timeZoneId,
+                    prayers = prayers,
+                    questionsState = AiTaskState.Idle,
+                    scheduleState = AiTaskState.Idle,
+                    savedSchedules = emptyList(),
+                    networkStatus = NetworkStatus(
+                        state = ConnectivityState.OFFLINE,
+                        hasInternetCapability = false,
+                        isValidated = false,
+                        transportLabelAr = "غير متصل"
+                    ),
+                    onRetryNetworkCheck = { retried = true },
+                    onStartPlanning = { plannedGoal = it },
+                    onBuildSchedule = {},
+                    onSaveSchedule = { _, _, _ -> },
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("daily_growth_list").performScrollToNode(hasTestTag("growth_wird_card"))
+        composeRule.onNodeWithTag("growth_wird_card").assertIsDisplayed().performClick()
+        assertTrue("Clicking الورد والمعرفة card must trigger planner", plannedGoal.contains("القرآن"))
+
+        composeRule.onNodeWithTag("daily_growth_list").performScrollToNode(hasTestTag("connectivity_retry_button"))
+        composeRule.onNodeWithTag("connectivity_retry_button").assertIsDisplayed().performClick()
+        assertTrue("Clicking connectivity retry button must invoke callback", retried)
+    }
+
+    @Test
+    fun `uthmani tajweed annotator detects verified madd ghunnah and waqf rules accurately`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        QuranNetworkRepository.initCache(context)
+
+        val fatiha = QuranNetworkRepository.getSurahAyahs(1)
+        val ayah2 = fatiha[1].text // الْحَمْدُ لِلَّهِ رَبِّ الْعَٰلَمِينَ
+        val ayah2Spans = QuranTajweedAnnotator.analyzeTajweedSpans(ayah2)
+        assertTrue("Expected Madd Tabi'i in 1:2", ayah2Spans.any { it.rule == TajweedRuleType.MADD_TABII })
+
+        val ayah7 = fatiha[6].text // صِرَٰطَ ... أَنْعَمْتَ ... ٱلضَّآلِّينَ
+        val ayah7Spans = QuranTajweedAnnotator.analyzeTajweedSpans(ayah7)
+        assertTrue("Expected Madd Lazim on الضالين in 1:7", ayah7Spans.any { it.rule == TajweedRuleType.MADD_LAZIM })
+        val ghunnahWords7 = ayah7Spans.filter { it.rule == TajweedRuleType.GHUNNAH }
+            .map { ayah7.substring(it.start, it.end) }
+        assertTrue("Idhar نْ in أنعمت must not be tagged as Ghunnah", ghunnahWords7.isEmpty())
+
+        val baqara = QuranNetworkRepository.getSurahAyahs(2)
+        val baqara4 = baqara[3].text // وَٱلَّذِينَ يُؤْمِنُونَ بِمَآ أُنزِلَ ...
+        val baqara4Spans = QuranTajweedAnnotator.analyzeTajweedSpans(baqara4)
+        assertTrue("Expected Madd Wajib/Jaiz in 2:4", baqara4Spans.any { it.rule == TajweedRuleType.MADD_WAJIB })
+        assertTrue("Expected Ghunnah (Ikhfa) in 2:4", baqara4Spans.any { it.rule == TajweedRuleType.GHUNNAH })
+
+        val baqara5 = baqara[4].text // أُو۟لَٰٓئِكَ عَلَىٰ هُدًۭى مِّن رَّبِّهِمْ ۖ ...
+        val baqara5Spans = QuranTajweedAnnotator.analyzeTajweedSpans(baqara5)
+        assertTrue("Expected Madd Wajib in 2:5", baqara5Spans.any { it.rule == TajweedRuleType.MADD_WAJIB })
+        assertTrue("Expected Ghunnah (Idgham) in 2:5", baqara5Spans.any { it.rule == TajweedRuleType.GHUNNAH })
+        assertTrue("Expected Waqf symbol in 2:5", baqara5Spans.any { it.rule == TajweedRuleType.WAQF })
+
+        val baqara27 = baqara[26].text // contains مِنۢ بَعْدِ (Iqlab)
+        val baqara27Spans = QuranTajweedAnnotator.analyzeTajweedSpans(baqara27)
+        assertTrue("Expected Iqlab Ghunnah in 2:27", baqara27Spans.any { it.rule == TajweedRuleType.GHUNNAH })
+
+        // Verify spans never split inside combining diacritic marks
+        val allSpans = ayah7Spans + baqara4Spans + baqara5Spans + baqara27Spans
+        assertTrue(allSpans.all { it.start < it.end })
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi", sdk = [36])
+    fun `quran reading screen shows upper right dynamic header mushaf page and tajweed guide with no bottom audio player`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        QuranNetworkRepository.initCache(context)
+        val fatiha = QuranNetworkRepository.getSurahAyahs(1)
+        val ikhlas = QuranNetworkRepository.getSurahAyahs(112)
+
+        val selectedSurah = androidx.compose.runtime.mutableStateOf(1)
+        val currentAyahs = androidx.compose.runtime.mutableStateOf(fatiha)
+        val currentReciterId = androidx.compose.runtime.mutableStateOf("minshawi")
+        var closedClicked = false
+
+        composeRule.setContent {
+            AldeenAlIslamiTheme {
+                QuranScreen(
+                    profile = UserProfile(preferredReciterId = currentReciterId.value),
+                    selectedSurahNumber = selectedSurah.value,
+                    ayahs = currentAyahs.value,
+                    isSurahLoading = false,
+                    bookmarks = emptyList(),
+                    playingAyahKey = null,
+                    onSelectSurah = { num ->
+                        selectedSurah.value = num
+                        if (num == 112) currentAyahs.value = ikhlas
+                    },
+                    onUpdateDisplayPrefs = { _, _, reciterId, _ ->
+                        if (reciterId != null) currentReciterId.value = reciterId
+                    },
+                    onBookmarkAyah = { _, _ -> },
+                    onPlayAyah = { _, _, _ -> },
+                    onPlayAyahRange = { _, _, _ -> },
+                    onStartFullSurah = { _, _ -> },
+                    onRestartSurahFromAyah = { _, _ -> },
+                    onPauseAudio = {},
+                    onResumeAudio = {},
+                    onStopAudio = {},
+                    onOpenVisualTafsirForAyah = {},
+                    onSaveAyahToVault = {},
+                    onBack = { closedClicked = true }
+                )
+            }
+        }
+
+        // Upper header controls & dynamic reciter/surah panel
+        composeRule.onNodeWithTag("quran_options_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("quran_reciter_picker").assertIsDisplayed()
+        composeRule.onNodeWithTag("quran_surah_picker").assertIsDisplayed()
+        composeRule.onNodeWithTag("section_back_button").assertIsDisplayed()
+        composeRule.onNodeWithText("الشيخ محمد صديق المنشاوي", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("سورة الفاتحة").assertIsDisplayed()
+
+        // Main parchment Mushaf & Tajweed guide only
+        composeRule.onNodeWithTag("quran_mushaf_page").assertIsDisplayed()
+        composeRule.onNodeWithTag("quran_tajweed_guide").assertIsDisplayed()
+        composeRule.onNodeWithText("دليل التجويد").assertIsDisplayed()
+        composeRule.onNodeWithText("مد طبيعي").assertIsDisplayed()
+        composeRule.onNodeWithText("مد واجب").assertIsDisplayed()
+        composeRule.onNodeWithText("مد لازم").assertIsDisplayed()
+        composeRule.onNodeWithText("غنة").assertIsDisplayed()
+        composeRule.onNodeWithText("وقف").assertIsDisplayed()
+
+        // Bottom audio player controls must be absent from the reading screen
+        composeRule.onNodeWithText("اقلب الصفحة", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("تفسير الآيات السريع", substring = true).assertDoesNotExist()
+
+        // Dynamic updates for reciter & surah
+        currentReciterId.value = "alafasy"
+        selectedSurah.value = 112
+        currentAyahs.value = ikhlas
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("الشيخ مشاري راشد العفاسي", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("سورة الإخلاص").assertIsDisplayed()
+
+        // Tapping Tajweed guide opens legend sheet
+        composeRule.onNodeWithTag("quran_tajweed_guide").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("دليل ألوان التجويد المعتمد").assertIsDisplayed()
+
+        // Red X close button works
+        composeRule.onNodeWithTag("section_back_button").performClick()
+        assertTrue("Expected red X close button to trigger onBack", closedClicked)
     }
 }

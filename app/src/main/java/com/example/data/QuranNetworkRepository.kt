@@ -44,9 +44,15 @@ object QuranNetworkRepository {
     fun initCache(context: Context) {
         val app = context.applicationContext
         appContext = app
+    }
+
+    private fun resolveCacheDir(): File? {
+        cacheDir?.let { return it }
+        val app = appContext ?: return null
         val dir = File(app.filesDir, "quran_cache")
         if (!dir.exists()) dir.mkdirs()
         cacheDir = dir
+        return dir
     }
 
     private fun cleanLeadingBasmala(surahNumber: Int, ayahNumber: Int, rawText: String): String {
@@ -295,7 +301,7 @@ object QuranNetworkRepository {
     }
 
     private fun readCacheFile(fileName: String): String? {
-        val dir = cacheDir ?: return null
+        val dir = resolveCacheDir() ?: return null
         val file = File(dir, fileName)
         if (!file.exists() || !file.canRead()) return null
         return try {
@@ -306,7 +312,7 @@ object QuranNetworkRepository {
     }
 
     private fun writeCacheFile(fileName: String, content: String) {
-        val dir = cacheDir ?: return
+        val dir = resolveCacheDir() ?: return
         try {
             File(dir, fileName).writeText(content)
         } catch (_: Exception) {

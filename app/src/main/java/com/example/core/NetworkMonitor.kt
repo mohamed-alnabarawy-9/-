@@ -4,14 +4,20 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ServerException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -37,11 +43,24 @@ data class NetworkStatus(
 
 class NetworkMonitor(context: Context) {
     private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connectivityManager =
         appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
-    private val _status = MutableStateFlow(readCurrentStatus())
+    private val _status = MutableStateFlow(
+        NetworkStatus(
+            state = ConnectivityState.UNVALIDATED_NETWORK,
+            hasInternetCapability = true,
+            isValidated = false,
+            transportLabelAr = "جارٍ فحص الشبكة..."
+        )
+    )
     val status: StateFlow<NetworkStatus> = _status.asStateFlow()
+
+    @Volatile
+    private var defaultCallbackRegistered = false
+    @Volatile
+    private var requestCallbackRegistered = false
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -55,10 +74,35 @@ class NetworkMonitor(context: Context) {
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
             _status.value = readCurrentStatus()
         }
+
+        override fun onUnavailable() {
+            _status.value = readCurrentStatus()
+        }
+    }
+
+    private val requestNetworkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            _status.value = readCurrentStatus()
+        }
+
+        override fun onLost(network: Network) {
+            _status.value = readCurrentStatus()
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            _status.value = readCurrentStatus()
+        }
+
+        override fun onUnavailable() {
+            _status.value = readCurrentStatus()
+        }
     }
 
     init {
-        registerCallbackSafely()
+        scope.launch {
+            registerCallbackSafely()
+            _status.value = readCurrentStatus()
+        }
     }
 
     private fun registerCallbackSafely() {
@@ -66,17 +110,40 @@ class NetworkMonitor(context: Context) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 cm.registerDefaultNetworkCallback(networkCallback)
+                defaultCallbackRegistered = true
             }
+        } catch (_: Exception) {
+            // Safe no-op on restricted environments / unit test shadows
+        }
+        try {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(request, requestNetworkCallback)
+            requestCallbackRegistered = true
         } catch (_: Exception) {
             // Safe no-op on restricted environments / unit test shadows
         }
     }
 
     fun unregister() {
+        scope.cancel()
         val cm = connectivityManager ?: return
-        try {
-            cm.unregisterNetworkCallback(networkCallback)
-        } catch (_: Exception) {
+        if (defaultCallbackRegistered) {
+            try {
+                cm.unregisterNetworkCallback(networkCallback)
+            } catch (_: Exception) {
+            } finally {
+                defaultCallbackRegistered = false
+            }
+        }
+        if (requestCallbackRegistered) {
+            try {
+                cm.unregisterNetworkCallback(requestNetworkCallback)
+            } catch (_: Exception) {
+            } finally {
+                requestCallbackRegistered = false
+            }
         }
     }
 
@@ -94,8 +161,31 @@ class NetworkMonitor(context: Context) {
             transportLabelAr = "تعذر فحص الشبكة"
         )
         return try {
-            val activeNetwork = cm.activeNetwork
-            if (activeNetwork == null) {
+            @Suppress("DEPRECATION")
+            val candidates = buildList {
+                cm.activeNetwork?.let { add(it) }
+                cm.allNetworks.forEach { add(it) }
+            }.distinct()
+
+            var bestInternetCaps: NetworkCapabilities? = null
+            for (net in candidates) {
+                val netCaps = cm.getNetworkCapabilities(net) ?: continue
+                if (netCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    val isNetValidated = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        netCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    } else {
+                        true
+                    }
+                    if (isNetValidated) {
+                        bestInternetCaps = netCaps
+                        break
+                    } else if (bestInternetCaps == null) {
+                        bestInternetCaps = netCaps
+                    }
+                }
+            }
+
+            if (bestInternetCaps == null) {
                 @Suppress("DEPRECATION")
                 val legacyInfo = cm.activeNetworkInfo
                 @Suppress("DEPRECATION")
@@ -116,15 +206,8 @@ class NetworkMonitor(context: Context) {
                     )
                 }
             }
-            val caps = cm.getNetworkCapabilities(activeNetwork)
-            if (caps == null) {
-                return NetworkStatus(
-                    state = ConnectivityState.OFFLINE,
-                    hasInternetCapability = false,
-                    isValidated = false,
-                    transportLabelAr = "غير متصل"
-                )
-            }
+
+            val caps = bestInternetCaps
             val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             val validated = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)

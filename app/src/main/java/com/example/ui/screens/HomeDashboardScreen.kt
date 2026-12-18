@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,7 +27,6 @@ import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Headphones
@@ -38,7 +36,6 @@ import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.VolunteerActivism
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +51,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -66,8 +64,6 @@ import com.example.data.PrayerTimeCalculator
 import com.example.model.AppSection
 import com.example.model.PrayerTimeEntry
 import com.example.model.UserProfile
-import java.util.Calendar
-import java.util.TimeZone
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepBronzeGold
@@ -75,8 +71,32 @@ import com.example.ui.theme.EmeraldCardElevated
 import com.example.ui.theme.EmeraldDeep
 import com.example.ui.theme.EmeraldSurface
 import com.example.ui.theme.IvoryText
+import com.example.ui.theme.MutedSandText
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.SoftChampagne
+import java.util.Calendar
+import java.util.TimeZone
+
+private val UPPER_PRIMARY_SHORTCUTS = listOf(
+    AppSection.QURAN,
+    AppSection.SHEIKH,
+    AppSection.PRAYERS,
+    AppSection.LEARN_PRAYER
+)
+
+private val MIDDLE_PRACTICE_SHORTCUTS = listOf(
+    AppSection.VISUAL_TAFSIR,
+    AppSection.RECITATION_TEST,
+    AppSection.VOICE_QUALITY,
+    AppSection.DUA
+)
+
+private val LOWER_KNOWLEDGE_SHORTCUTS = listOf(
+    AppSection.HADITH,
+    AppSection.CONCEPT_CORRECTION,
+    AppSection.DAILY_INFO,
+    AppSection.DAILY_GROWTH
+)
 
 @Composable
 fun HomeDashboardScreen(
@@ -85,7 +105,6 @@ fun HomeDashboardScreen(
     onOpenSettings: () -> Unit,
     onNavigateSection: (AppSection) -> Unit
 ) {
-    val sectionPairs = remember { AppSection.entries.chunked(2) }
     val nextPrayer = remember(prayers) { prayers.firstOrNull { it.isNext } }
     val tzId = profile?.locationTimeZoneId?.takeIf { it.isNotBlank() } ?: "Africa/Cairo"
     val minsLeft = remember(prayers, tzId) {
@@ -132,9 +151,10 @@ fun HomeDashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .navigationBarsPadding()
+                .testTag("home_dashboard_list"),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
                 Column(
@@ -262,26 +282,50 @@ fun HomeDashboardScreen(
                 }
             }
 
-            // Symmetric 2-column Royal Emerald & Gold Ornate Grid
-            items(sectionPairs) { rowSections ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    rowSections.forEach { section ->
-                        Royal3DSectionTile(
-                            title = section.titleAr,
-                            description = section.shortDescAr,
-                            icon = sectionIcon(section),
-                            testTag = "tile_${section.route}",
-                            onClick = { onNavigateSection(section) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (rowSections.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
+            // Section 1: 4 Primary Daily Shortcuts cleanly arranged at the top
+            item {
+                HomeHorizontalSectionGroup(
+                    sectionTitle = "الأقسام الرئيسية",
+                    sections = UPPER_PRIMARY_SHORTCUTS,
+                    onNavigateSection = onNavigateSection,
+                    modifier = Modifier.testTag("home_section_upper")
+                )
+            }
+
+            // Thin Ornate Gold Divider 1
+            item {
+                HomeGoldSectionDivider(
+                    label = "التدبّر والتلاوة والدعاء",
+                    modifier = Modifier.testTag("home_divider_1")
+                )
+            }
+
+            // Section 2: Interactive Tafsir, Memorization, Voice & Dua
+            item {
+                HomeHorizontalSectionGroup(
+                    sectionTitle = null,
+                    sections = MIDDLE_PRACTICE_SHORTCUTS,
+                    onNavigateSection = onNavigateSection,
+                    modifier = Modifier.testTag("home_section_middle")
+                )
+            }
+
+            // Thin Ornate Gold Divider 2
+            item {
+                HomeGoldSectionDivider(
+                    label = "العلم والتزكية وتنظيم اليوم",
+                    modifier = Modifier.testTag("home_divider_2")
+                )
+            }
+
+            // Section 3: Knowledge, Habit Correction, Daily Info & Schedule
+            item {
+                HomeHorizontalSectionGroup(
+                    sectionTitle = null,
+                    sections = LOWER_KNOWLEDGE_SHORTCUTS,
+                    onNavigateSection = onNavigateSection,
+                    modifier = Modifier.testTag("home_section_lower")
+                )
             }
 
             item {
@@ -289,6 +333,117 @@ fun HomeDashboardScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun HomeHorizontalSectionGroup(
+    sectionTitle: String?,
+    sections: List<AppSection>,
+    onNavigateSection: (AppSection) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val rows = remember(sections) { sections.chunked(2) }
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (!sectionTitle.isNullOrBlank()) {
+            Text(
+                text = sectionTitle,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontFamily = AmiriFontFamily,
+                    color = SoftChampagne,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+        rows.forEach { rowSections ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowSections.forEach { section ->
+                    Royal3DSectionTile(
+                        title = section.titleAr,
+                        description = section.shortDescAr,
+                        icon = sectionIcon(section),
+                        testTag = "tile_${section.route}",
+                        onClick = { onNavigateSection(section) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (rowSections.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeGoldSectionDivider(
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        ThinGoldHairline(modifier = Modifier.weight(1f))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SmallGoldDiamond()
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = MutedSandText,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            )
+            SmallGoldDiamond()
+        }
+        ThinGoldHairline(modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun ThinGoldHairline(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.height(6.dp)) {
+        val cy = size.height * 0.5f
+        drawLine(
+            brush = Brush.horizontalGradient(
+                listOf(Color.Transparent, RoyalGold.copy(alpha = 0.72f), BrightGold.copy(alpha = 0.85f), RoyalGold.copy(alpha = 0.72f), Color.Transparent)
+            ),
+            start = Offset(0f, cy),
+            end = Offset(size.width, cy),
+            strokeWidth = 1.2.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun SmallGoldDiamond() {
+    Canvas(modifier = Modifier.size(7.dp)) {
+        val midX = size.width * 0.5f
+        val midY = size.height * 0.5f
+        val path = Path().apply {
+            moveTo(midX, 0f)
+            lineTo(size.width, midY)
+            lineTo(midX, size.height)
+            lineTo(0f, midY)
+            close()
+        }
+        drawPath(path, BrightGold)
     }
 }
 

@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
@@ -34,6 +38,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -69,20 +74,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -91,6 +100,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -124,18 +134,123 @@ import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSandText
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.SoftChampagne
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.sin
+
+private val asyncDrawableBitmapCache = LruCache<Long, ImageBitmap>(18)
+
+private fun asyncDrawableCacheKey(@DrawableRes resId: Int, targetMaxDimPx: Int): Long =
+    (resId.toLong() shl 32) or (targetMaxDimPx.toLong() and 0xFFFF_FFFFL)
+
+private sealed interface AsyncBitmapState {
+    data object Loading : AsyncBitmapState
+    data class Loaded(val bitmap: ImageBitmap) : AsyncBitmapState
+    data object FallbackToPainter : AsyncBitmapState
+}
+
+private fun decodeSampledDrawableBitmap(
+    context: Context,
+    @DrawableRes drawableRes: Int,
+    reqMaxDimPx: Int
+): ImageBitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeResource(context.resources, drawableRes, bounds)
+        val rawW = bounds.outWidth
+        val rawH = bounds.outHeight
+        if (rawW <= 0 || rawH <= 0) return null
+
+        var inSampleSize = 1
+        val safeReq = reqMaxDimPx.coerceAtLeast(256)
+        while ((rawW / inSampleSize) > safeReq * 2 || (rawH / inSampleSize) > safeReq * 2) {
+            inSampleSize *= 2
+        }
+        val preferredConfig = if (bounds.outMimeType?.contains("png", ignoreCase = true) == true) {
+            Bitmap.Config.ARGB_8888
+        } else {
+            Bitmap.Config.RGB_565
+        }
+        val decodeOpts = BitmapFactory.Options().apply {
+            this.inSampleSize = inSampleSize
+            this.inPreferredConfig = preferredConfig
+        }
+        BitmapFactory.decodeResource(context.resources, drawableRes, decodeOpts)?.asImageBitmap()
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+@Composable
+fun AsyncDrawableImage(
+    @DrawableRes drawableRes: Int,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    targetMaxDimPx: Int = 900,
+    alignment: Alignment = Alignment.Center,
+    alpha: Float = 1f
+) {
+    val context = LocalContext.current
+    val key = asyncDrawableCacheKey(drawableRes, targetMaxDimPx)
+    val cachedBitmap = remember(key) { asyncDrawableBitmapCache.get(key) }
+    val state by produceState<AsyncBitmapState>(
+        initialValue = if (cachedBitmap != null) AsyncBitmapState.Loaded(cachedBitmap) else AsyncBitmapState.Loading,
+        key1 = key
+    ) {
+        if (cachedBitmap != null) {
+            value = AsyncBitmapState.Loaded(cachedBitmap)
+            return@produceState
+        }
+        val decoded = withContext(Dispatchers.IO) {
+            decodeSampledDrawableBitmap(context, drawableRes, targetMaxDimPx)
+        }
+        if (decoded != null) {
+            asyncDrawableBitmapCache.put(key, decoded)
+            value = AsyncBitmapState.Loaded(decoded)
+        } else {
+            value = AsyncBitmapState.FallbackToPainter
+        }
+    }
+
+    when (val current = state) {
+        is AsyncBitmapState.Loaded -> {
+            Image(
+                bitmap = current.bitmap,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                alignment = alignment,
+                alpha = alpha,
+                modifier = modifier
+            )
+        }
+        AsyncBitmapState.Loading -> {
+            Box(modifier = modifier.background(EmeraldDeep.copy(alpha = 0.25f)))
+        }
+        AsyncBitmapState.FallbackToPainter -> {
+            Image(
+                painter = painterResource(id = drawableRes),
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                alignment = alignment,
+                alpha = alpha,
+                modifier = modifier
+            )
+        }
+    }
+}
 
 @Composable
 fun NatureBackdrop(
     @DrawableRes drawableRes: Int,
     modifier: Modifier = Modifier
 ) {
-    Image(
-        painter = painterResource(id = drawableRes),
+    AsyncDrawableImage(
+        drawableRes = drawableRes,
         contentDescription = "خلفية تعبّر عن أجواء القسم",
         contentScale = ContentScale.Crop,
+        targetMaxDimPx = 1080,
         modifier = modifier.fillMaxSize()
     )
 }
@@ -160,13 +275,13 @@ fun EmeraldIslamicBackdrop(
             )
     ) {
         if (overlayImageRes != null) {
-            Image(
-                painter = painterResource(id = overlayImageRes),
+            AsyncDrawableImage(
+                drawableRes = overlayImageRes,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(overlayAlpha)
+                targetMaxDimPx = 960,
+                alpha = overlayAlpha,
+                modifier = Modifier.fillMaxSize()
             )
             Box(
                 modifier = Modifier
@@ -183,70 +298,84 @@ fun EmeraldIslamicBackdrop(
             )
         }
 
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val step = 64.dp.toPx()
-            val cols = (size.width / step).toInt() + 2
-            val rows = (size.height / step).toInt() + 2
-            val latticeColor = RoyalGold.copy(alpha = 0.065f)
-
-            for (r in 0..rows) {
-                for (c in 0..cols) {
-                    val cx = c * step
-                    val cy = r * step
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val step = 64.dp.toPx()
+                    val cols = (size.width / step).toInt() + 2
+                    val rows = (size.height / step).toInt() + 2
                     val radius = step * 0.34f
-                    drawRect(
-                        color = latticeColor,
-                        topLeft = Offset(cx - radius, cy - radius),
-                        size = Size(radius * 2f, radius * 2f),
-                        style = Stroke(width = 0.9.dp.toPx())
-                    )
-                    rotate(45f, pivot = Offset(cx, cy)) {
-                        drawRect(
-                            color = latticeColor,
-                            topLeft = Offset(cx - radius, cy - radius),
-                            size = Size(radius * 2f, radius * 2f),
-                            style = Stroke(width = 0.9.dp.toPx())
+                    val diag = radius * 1.4142135f
+                    val latticeColor = RoyalGold.copy(alpha = 0.065f)
+                    val latticeStroke = Stroke(width = 0.9.dp.toPx())
+
+                    val latticePath = Path().apply {
+                        for (r in 0..rows) {
+                            for (c in 0..cols) {
+                                val cx = c * step
+                                val cy = r * step
+                                // Axis-aligned square
+                                moveTo(cx - radius, cy - radius)
+                                lineTo(cx + radius, cy - radius)
+                                lineTo(cx + radius, cy + radius)
+                                lineTo(cx - radius, cy + radius)
+                                close()
+                                // 45-degree rotated diamond
+                                moveTo(cx, cy - diag)
+                                lineTo(cx + diag, cy)
+                                lineTo(cx, cy + diag)
+                                lineTo(cx - diag, cy)
+                                close()
+                            }
+                        }
+                    }
+
+                    val inset = 14.dp.toPx()
+                    val span = 34.dp.toPx()
+                    val dotOffset = 10.dp.toPx()
+                    val dotRadius = 3.dp.toPx()
+                    val leftDot = Offset(inset + dotOffset, inset + dotOffset)
+                    val rightDot = Offset(size.width - inset - dotOffset, inset + dotOffset)
+                    val flourishColor = RoyalGold.copy(alpha = 0.45f)
+                    val flourishDotColor = BrightGold.copy(alpha = 0.55f)
+                    val flourishStroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                    val flourishPath = Path().apply {
+                        // Top-left flourish
+                        moveTo(inset, inset + span)
+                        lineTo(inset, inset)
+                        lineTo(inset + span, inset)
+                        // Top-right flourish
+                        val rx = size.width - inset
+                        moveTo(rx, inset + span)
+                        lineTo(rx, inset)
+                        lineTo(rx - span, inset)
+                    }
+
+                    val sunbeamBrush = if (showSunbeams) {
+                        Brush.radialGradient(
+                            colors = listOf(
+                                GoldHighlight.copy(alpha = 0.22f),
+                                RoyalGold.copy(alpha = 0.08f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.5f, 0f),
+                            radius = size.height * 0.6f
                         )
+                    } else null
+
+                    onDrawBehind {
+                        drawPath(path = latticePath, color = latticeColor, style = latticeStroke)
+                        if (sunbeamBrush != null) {
+                            drawRect(brush = sunbeamBrush)
+                        }
+                        drawPath(path = flourishPath, color = flourishColor, style = flourishStroke)
+                        drawCircle(color = flourishDotColor, radius = dotRadius, center = leftDot)
+                        drawCircle(color = flourishDotColor, radius = dotRadius, center = rightDot)
                     }
                 }
-            }
-
-            if (showSunbeams) {
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            GoldHighlight.copy(alpha = 0.22f),
-                            RoyalGold.copy(alpha = 0.08f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.5f, 0f),
-                        radius = size.height * 0.6f
-                    )
-                )
-            }
-
-            // Delicate top-left and top-right filigree corner accents
-            drawCornerFlourish(Offset(14.dp.toPx(), 14.dp.toPx()), flipX = false, flipY = false)
-            drawCornerFlourish(Offset(size.width - 14.dp.toPx(), 14.dp.toPx()), flipX = true, flipY = false)
-        }
+        )
     }
-}
-
-private fun DrawScope.drawCornerFlourish(origin: Offset, flipX: Boolean, flipY: Boolean) {
-    val sx = if (flipX) -1f else 1f
-    val sy = if (flipY) -1f else 1f
-    val span = 34.dp.toPx()
-    val p = Path().apply {
-        moveTo(origin.x, origin.y + sy * span)
-        lineTo(origin.x, origin.y)
-        lineTo(origin.x + sx * span, origin.y)
-    }
-    drawPath(p, color = RoyalGold.copy(alpha = 0.45f), style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round))
-    drawCircle(
-        color = BrightGold.copy(alpha = 0.55f),
-        radius = 3.dp.toPx(),
-        center = Offset(origin.x + sx * 10.dp.toPx(), origin.y + sy * 10.dp.toPx())
-    )
 }
 
 @Composable
@@ -428,10 +557,11 @@ fun IllustrativeConceptBanner(
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Image(
-                painter = painterResource(id = drawableRes),
+            AsyncDrawableImage(
+                drawableRes = drawableRes,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
+                targetMaxDimPx = 640,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(168.dp)
@@ -941,10 +1071,11 @@ fun ZoomableIllustrationCard(
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                Image(
-                    painter = painterResource(id = drawableRes),
+                AsyncDrawableImage(
+                    drawableRes = drawableRes,
                     contentDescription = title,
                     contentScale = ContentScale.Fit,
+                    targetMaxDimPx = 1280,
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(Unit) {
@@ -1019,10 +1150,11 @@ private fun IllustrationThumbnailBox(
             .border(1.1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
-        Image(
-            painter = painterResource(id = drawableRes),
+        AsyncDrawableImage(
+            drawableRes = drawableRes,
             contentDescription = title,
             contentScale = ContentScale.Crop,
+            targetMaxDimPx = 640,
             modifier = Modifier.fillMaxSize()
         )
         Surface(
@@ -1133,14 +1265,14 @@ fun parseArabicReadingSections(rawText: String): List<ArabicReadingSection> {
 @Composable
 fun ConnectivityNoticeBanner(
     networkStatus: NetworkStatus,
+    onRetryCheck: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    if (networkStatus.state == ConnectivityState.ONLINE) return
-    val isOffline = networkStatus.state == ConnectivityState.OFFLINE
+    if (networkStatus.isConnected) return
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (isOffline) EmeraldCardElevated.copy(alpha = 0.96f) else EmeraldDeep.copy(alpha = 0.94f),
-        border = BorderStroke(1.2.dp, if (isOffline) BrightGold else RoyalGold.copy(alpha = 0.7f)),
+        color = EmeraldCardElevated.copy(alpha = 0.96f),
+        border = BorderStroke(1.2.dp, BrightGold),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -1149,22 +1281,41 @@ fun ConnectivityNoticeBanner(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
-                imageVector = if (isOffline) Icons.Filled.WifiOff else Icons.Filled.GraphicEq,
+                imageVector = Icons.Filled.WifiOff,
                 contentDescription = null,
                 tint = BrightGold,
                 modifier = Modifier.size(20.dp)
             )
             Text(
-                text = if (isOffline) {
-                    "أنت الآن دون اتصال بالإنترنت — المصحف الكامل (١١٤ سورة) والمواقيت والأذكار والأحاديث ودروس الصلاة متاحة بالكامل."
-                } else {
-                    "متصل عبر ${networkStatus.transportLabelAr} — جارٍ التحقق من استقرار الاتصال بالخدمات السحابية."
-                },
+                text = "أنت الآن دون اتصال بالإنترنت — المصحف الكامل (١١٤ سورة) والمواقيت والأذكار والأحاديث ودروس الصلاة متاحة بالكامل.",
                 color = SoftChampagne,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
                 modifier = Modifier.weight(1f)
             )
+            if (onRetryCheck != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = RoyalGold,
+                    border = BorderStroke(1.dp, BrightGold),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable { onRetryCheck() }
+                        .testTag("connectivity_retry_button")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = "فحص الاتصال",
+                            color = EmeraldDarkText,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1550,10 +1701,10 @@ fun AudioPresentationStage(
                     color = if (active) RoyalGold else EmeraldCardElevated,
                     border = BorderStroke(1.dp, RoyalGold),
                     modifier = Modifier
-                        .height(36.dp)
+                        .height(48.dp)
                         .clickable { soundEngine.setSpeechRate(rate) }
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                         Text(
                             text = label,
                             color = if (active) EmeraldDarkText else SoftChampagne,
@@ -1569,10 +1720,10 @@ fun AudioPresentationStage(
                     color = EmeraldCardElevated,
                     border = BorderStroke(1.dp, DeepBronzeGold),
                     modifier = Modifier
-                        .height(36.dp)
+                        .height(48.dp)
                         .clickable { showFullTranscript = !showFullTranscript }
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                         Text(
                             text = if (showFullTranscript) "إخفاء الشرائح" else "كل الشرائح (${segments.size})",
                             color = BrightGold,
@@ -1740,10 +1891,10 @@ fun SynchronizedSpeechCard(
                     color = if (active) RoyalGold else EmeraldDeep,
                     border = BorderStroke(1.dp, RoyalGold),
                     modifier = Modifier
-                        .height(36.dp)
+                        .height(48.dp)
                         .clickable { soundEngine.setSpeechRate(rate) }
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                         Text(
                             text = label,
                             color = if (active) EmeraldDarkText else SoftChampagne,

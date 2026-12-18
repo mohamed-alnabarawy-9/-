@@ -32,7 +32,6 @@ internal fun resolveAppCheckProviderMode(
     else -> AppCheckProviderMode.MISSING_RELEASE_SITE_KEY
 }
 
-@SuppressLint("ApplySharedPref")
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         if (FirebaseApp.getApps(context).isEmpty()) {
@@ -57,7 +56,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     )
                     prefs.edit()
                         .putString(DEBUG_SECRET_KEY, debugToken)
-                        .commit()
+                        .apply()
                     Log.d(TAG, "App Check debug secret configured successfully.")
                 }
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(

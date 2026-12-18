@@ -30,7 +30,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.LocationOn
@@ -48,7 +47,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,8 +61,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
-import com.example.auth.GooglePlayHelper
-import com.example.auth.GoogleUserSession
 import com.example.data.IslamicStaticCatalog
 import com.example.data.PrayerTimeCalculator
 import com.example.model.CityLocation
@@ -87,11 +83,6 @@ import java.util.Locale
 @Composable
 fun FirstTimeOnboardingScreen(
     initialDisplayName: String = "",
-    googleSession: GoogleUserSession? = null,
-    isAuthBusy: Boolean = false,
-    authNotice: String? = null,
-    onSignInGoogle: () -> Unit = {},
-    onDismissAuthNotice: () -> Unit = {},
     onComplete: (
         displayName: String,
         gender: UserGender,
@@ -104,16 +95,7 @@ fun FirstTimeOnboardingScreen(
     val context = LocalContext.current
 
     var displayName by remember {
-        mutableStateOf(
-            googleSession?.displayName?.takeIf { it.isNotBlank() }
-                ?: initialDisplayName.ifBlank { "مسلم كريم" }
-        )
-    }
-    LaunchedEffect(googleSession) {
-        val gName = googleSession?.displayName?.trim().orEmpty()
-        if (gName.isNotBlank() && (displayName.isBlank() || displayName == "مسلم كريم")) {
-            displayName = gName
-        }
+        mutableStateOf(initialDisplayName.ifBlank { "مسلم كريم" })
     }
     var selectedGender by remember { mutableStateOf(UserGender.MALE) }
     var selectedCity by remember { mutableStateOf(IslamicStaticCatalog.cities.first()) }
@@ -224,74 +206,6 @@ fun FirstTimeOnboardingScreen(
                     text = "اضبط بياناتك لتخصيص الصوت والتخاطب ومواقيت الصلاة بدقة.",
                     style = MaterialTheme.typography.bodyMedium.copy(color = SoftChampagne)
                 )
-            }
-
-            // Optional Google Sign-In Card (non-blocking)
-            RoyalCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.AccountCircle, contentDescription = null, tint = BrightGold)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("تسجيل الدخول بجوجل (اختياري تماماً)", style = MaterialTheme.typography.titleMedium, color = BrightGold)
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "يمكنك ربط حساب جوجل أو الدخول مباشرة بدون حساب — كافة أقسام التطبيق تعمل محلياً ومجاناً بالكامل.",
-                    color = MutedSandText,
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                if (googleSession != null) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = EmeraldCardElevated,
-                        border = BorderStroke(1.dp, EmeraldBright),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "متصل بحساب: ${googleSession.displayName} (${googleSession.email})",
-                            color = BrightGold,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.5.sp,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                } else {
-                    Royal3DButton(
-                        text = if (isAuthBusy) "جارٍ التحقق..." else "تسجيل الدخول بحساب جوجل (اختياري)",
-                        icon = Icons.Filled.AccountCircle,
-                        goldPrimary = false,
-                        enabled = !isAuthBusy,
-                        testTag = "onboarding_google_signin_button",
-                        onClick = onSignInGoogle,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                val playStatus = remember(context) { GooglePlayHelper.playServicesStatusSummaryAr(context) }
-                if (!playStatus.first) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = playStatus.second,
-                        color = SoftChampagne,
-                        fontSize = 11.5.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Royal3DButton(
-                        text = "تحديث خدمات Google Play",
-                        goldPrimary = false,
-                        testTag = "onboarding_update_play_services_button",
-                        onClick = { GooglePlayHelper.resolvePlayServicesIfNeeded(context) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (authNotice != null) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = authNotice,
-                        color = SoftChampagne,
-                        fontSize = 12.sp,
-                        modifier = Modifier.clickable { onDismissAuthNotice() }
-                    )
-                }
             }
 
             // 1. Name & Gender

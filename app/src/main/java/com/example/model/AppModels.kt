@@ -419,7 +419,9 @@ data class PrayerLessonStep(
     val fiqhNoteAr: String,
     val sourceAr: String,
     val illustrationKey: String,
-    val spokenScriptAr: String
+    val spokenScriptAr: String,
+    val imageCaptionAr: String = "",
+    val commonMistakesAr: List<String> = emptyList()
 )
 
 data class OfflineSemanticSearchResult(

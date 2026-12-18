@@ -7,8 +7,11 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.media.audiofx.Visualizer
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -31,11 +34,24 @@ import okhttp3.Request
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.sin
 
 private const val TAG = "SoundEngine"
 private const val VOICE_PREFS_NAME = "aldeen_voice_prefs"
 private const val KEY_VOICE_GENDER_MODE = "voice_gender_mode"
 private const val KEY_SELECTED_ARABIC_VOICE = "selected_arabic_voice_name"
+
+enum class QuranPlaybackStatus {
+    IDLE,
+    LOADING,
+    PLAYING,
+    PAUSED,
+    COMPLETED,
+    ERROR
+}
 
 data class VoiceAvailabilityReport(
     val ttsInitialized: Boolean = false,
@@ -52,7 +68,10 @@ data class VoiceAvailabilityReport(
 class SoundEngine(context: Context) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val voicePrefs = appContext.getSharedPreferences(VOICE_PREFS_NAME, Context.MODE_PRIVATE)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val voicePrefs by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        appContext.getSharedPreferences(VOICE_PREFS_NAME, Context.MODE_PRIVATE)
+    }
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     private val downloadClient = OkHttpClient.Builder()
@@ -65,6 +84,18 @@ class SoundEngine(context: Context) {
     private var nextPreparedUrl: String? = null
     private var progressJob: Job? = null
     private var activePlaylistToken: Long = 0L
+    private var audioVisualizer: Visualizer? = null
+    @Volatile
+    private var latestVisualizerBars: List<Float>? = null
+    @Volatile
+    private var lastVisualizerCaptureMs: Long = 0L
+
+    @Volatile
+    private var released = false
+    @Volatile
+    private var hasExplicitGenderChange = false
+    @Volatile
+    private var hasExplicitVoiceNameChange = false
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -77,8 +108,12 @@ class SoundEngine(context: Context) {
 
     private var mediaRecorder: MediaRecorder? = null
     private var recordMeterJob: Job? = null
-    private val recordedAudioFile = File(appContext.cacheDir, "recitation_capture.m4a")
-    private val adhanDir = File(appContext.filesDir, "adhan").apply { if (!exists()) mkdirs() }
+    private val recordedAudioFile by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        File(appContext.cacheDir, "recitation_capture.m4a")
+    }
+    private val adhanDir by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        File(appContext.filesDir, "adhan")
+    }
 
     private var currentFocusRequest: AudioFocusRequest? = null
     private var wasStreamPausedByFocusLoss = false
@@ -125,9 +160,7 @@ class SoundEngine(context: Context) {
         }
     }
 
-    private val _voiceGenderMode = MutableStateFlow(
-        VoiceGenderMode.fromRaw(voicePrefs.getString(KEY_VOICE_GENDER_MODE, VoiceGenderMode.MALE.name))
-    )
+    private val _voiceGenderMode = MutableStateFlow(VoiceGenderMode.MALE)
     val voiceGenderMode: StateFlow<VoiceGenderMode> = _voiceGenderMode.asStateFlow()
 
     private val _voiceAvailability = MutableStateFlow(VoiceAvailabilityReport())
@@ -151,9 +184,7 @@ class SoundEngine(context: Context) {
     private val _availableArabicVoices = MutableStateFlow<List<String>>(emptyList())
     val availableArabicVoices: StateFlow<List<String>> = _availableArabicVoices.asStateFlow()
 
-    private val _selectedVoiceName = MutableStateFlow<String?>(
-        voicePrefs.getString(KEY_SELECTED_ARABIC_VOICE, null)
-    )
+    private val _selectedVoiceName = MutableStateFlow<String?>(null)
     val selectedVoiceName: StateFlow<String?> = _selectedVoiceName.asStateFlow()
 
     private val _isAudioStreaming = MutableStateFlow(false)
@@ -161,6 +192,15 @@ class SoundEngine(context: Context) {
 
     private val _audioProgress = MutableStateFlow(0f)
     val audioProgress: StateFlow<Float> = _audioProgress.asStateFlow()
+
+    private val _quranPlaybackStatus = MutableStateFlow(QuranPlaybackStatus.IDLE)
+    val quranPlaybackStatus: StateFlow<QuranPlaybackStatus> = _quranPlaybackStatus.asStateFlow()
+
+    private val _playbackError = MutableStateFlow<String?>(null)
+    val playbackError: StateFlow<String?> = _playbackError.asStateFlow()
+
+    private val _waveformLevels = MutableStateFlow(List(WAVEFORM_BAR_COUNT) { 0f })
+    val waveformLevels: StateFlow<List<Float>> = _waveformLevels.asStateFlow()
 
     private val _isRecording = MutableStateFlow(false)
     val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
@@ -174,15 +214,33 @@ class SoundEngine(context: Context) {
     private val _hasRecordedAudio = MutableStateFlow(false)
     val hasRecordedAudio: StateFlow<Boolean> = _hasRecordedAudio.asStateFlow()
 
-    private val _downloadedAdhanIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _downloadedAdhanIds = MutableStateFlow<Set<String>>(setOf("makkah"))
     val downloadedAdhanIds: StateFlow<Set<String>> = _downloadedAdhanIds.asStateFlow()
 
     private val _downloadingAdhanId = MutableStateFlow<String?>(null)
     val downloadingAdhanId: StateFlow<String?> = _downloadingAdhanId.asStateFlow()
 
+    private val initTtsRunnable = Runnable {
+        if (!released && tts == null) {
+            initTts()
+        }
+    }
+
     init {
-        initTts()
-        refreshDownloadedAdhanIds()
+        mainHandler.post(initTtsRunnable)
+        scope.launch {
+            val savedGender = VoiceGenderMode.fromRaw(
+                voicePrefs.getString(KEY_VOICE_GENDER_MODE, VoiceGenderMode.MALE.name)
+            )
+            if (!hasExplicitGenderChange) {
+                _voiceGenderMode.value = savedGender
+            }
+            val savedVoice = voicePrefs.getString(KEY_SELECTED_ARABIC_VOICE, null)
+            if (!hasExplicitVoiceNameChange) {
+                _selectedVoiceName.value = savedVoice
+            }
+            refreshDownloadedAdhanIds()
+        }
     }
 
     private fun requestFocus(usage: Int, contentType: Int, focusGain: Int): Boolean {
@@ -233,7 +291,15 @@ class SoundEngine(context: Context) {
         }
     }
 
+    private fun ensureTtsInitialized() {
+        if (!released && tts == null) {
+            mainHandler.removeCallbacks(initTtsRunnable)
+            initTts()
+        }
+    }
+
     private fun initTts() {
+        if (released || tts != null) return
         try {
             tts = TextToSpeech(appContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
@@ -315,8 +381,10 @@ class SoundEngine(context: Context) {
     }
 
     fun setVoiceGenderMode(mode: VoiceGenderMode) {
+        hasExplicitGenderChange = true
         _voiceGenderMode.value = mode
         voicePrefs.edit().putString(KEY_VOICE_GENDER_MODE, mode.name).apply()
+        ensureTtsInitialized()
         val engine = tts
         if (ttsReady && engine != null) {
             // Clear custom voice if it contradicts newly requested explicit gender mode
@@ -324,6 +392,7 @@ class SoundEngine(context: Context) {
             if (!curSelected.isNullOrBlank()) {
                 val detected = classifyVoiceNameGender(curSelected)
                 if (detected != null && detected != mode) {
+                    hasExplicitVoiceNameChange = true
                     _selectedVoiceName.value = null
                     voicePrefs.edit().remove(KEY_SELECTED_ARABIC_VOICE).apply()
                 }
@@ -355,12 +424,14 @@ class SoundEngine(context: Context) {
     }
 
     fun selectArabicVoice(voiceName: String?) {
+        hasExplicitVoiceNameChange = true
         _selectedVoiceName.value = voiceName
         if (voiceName.isNullOrBlank()) {
             voicePrefs.edit().remove(KEY_SELECTED_ARABIC_VOICE).apply()
         } else {
             voicePrefs.edit().putString(KEY_SELECTED_ARABIC_VOICE, voiceName).apply()
         }
+        ensureTtsInitialized()
         val engine = tts ?: return
         if (!ttsReady) return
         applyVoicePreferences(engine)
@@ -444,6 +515,7 @@ class SoundEngine(context: Context) {
         resumeOffsetIndex = 0
         lastReportedStartIndex = 0
 
+        ensureTtsInitialized()
         if (!ttsReady) return
         speakChunkFrom(0)
     }
@@ -577,7 +649,9 @@ class SoundEngine(context: Context) {
 
     // ---- Offline Adhan Downloads & Playback Resolution ----
     fun refreshDownloadedAdhanIds() {
-        val ids = adhanDir.listFiles()
+        val dir = adhanDir
+        if (!dir.exists()) dir.mkdirs()
+        val ids = dir.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".mp3") && isValidMp3File(it) }
             ?.map { it.name.removeSuffix(".mp3") }
             ?.toMutableSet()
@@ -601,6 +675,7 @@ class SoundEngine(context: Context) {
         _downloadingAdhanId.value = voiceId
         return withContext(Dispatchers.IO) {
             try {
+                if (!adhanDir.exists()) adhanDir.mkdirs()
                 val target = File(adhanDir, "$voiceId.mp3")
                 val tmp = File(adhanDir, "$voiceId.mp3.tmp")
                 val request = Request.Builder().url(streamUrl).build()
@@ -742,6 +817,64 @@ class SoundEngine(context: Context) {
         }
     }
 
+    private fun attachVisualizerSafely(sessionId: Int) {
+        releaseVisualizer()
+        if (sessionId <= 0) return
+        try {
+            val sizeRange = Visualizer.getCaptureSizeRange()
+            val captureSize = if (sizeRange.size >= 2) {
+                sizeRange[1].coerceAtMost(256).coerceAtLeast(sizeRange[0])
+            } else 128
+            val vis = Visualizer(sessionId).apply {
+                this.captureSize = captureSize
+                setDataCaptureListener(
+                    object : Visualizer.OnDataCaptureListener {
+                        override fun onWaveFormDataCapture(
+                            visualizer: Visualizer?,
+                            waveform: ByteArray?,
+                            samplingRate: Int
+                        ) {
+                            if (waveform == null || _quranPlaybackStatus.value != QuranPlaybackStatus.PLAYING) return
+                            val bars = computeWaveformBarsFromPcm(waveform, WAVEFORM_BAR_COUNT)
+                            if (bars.any { it > 0.06f }) {
+                                latestVisualizerBars = bars
+                                lastVisualizerCaptureMs = System.currentTimeMillis()
+                            }
+                        }
+
+                        override fun onFftDataCapture(
+                            visualizer: Visualizer?,
+                            fft: ByteArray?,
+                            samplingRate: Int
+                        ) {
+                            if (fft == null || _quranPlaybackStatus.value != QuranPlaybackStatus.PLAYING) return
+                            val bars = computeWaveformBarsFromFft(fft, WAVEFORM_BAR_COUNT)
+                            if (bars.any { it > 0.06f }) {
+                                latestVisualizerBars = bars
+                                lastVisualizerCaptureMs = System.currentTimeMillis()
+                            }
+                        }
+                    },
+                    (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(1000),
+                    true,
+                    true
+                )
+                enabled = true
+            }
+            audioVisualizer = vis
+        } catch (_: Throwable) {
+            releaseVisualizer()
+        }
+    }
+
+    private fun releaseVisualizer() {
+        try { audioVisualizer?.enabled = false } catch (_: Throwable) {}
+        try { audioVisualizer?.release() } catch (_: Throwable) {}
+        audioVisualizer = null
+        latestVisualizerBars = null
+        lastVisualizerCaptureMs = 0L
+    }
+
     private fun startProgressTracker(token: Long) {
         progressJob?.cancel()
         progressJob = scope.launch {
@@ -749,10 +882,28 @@ class SoundEngine(context: Context) {
                 val player = mediaPlayer
                 if (player != null) {
                     try {
-                        if (player.isPlaying) {
+                        val playing = player.isPlaying
+                        if (playing) {
                             val dur = player.duration.coerceAtLeast(1)
                             val pos = player.currentPosition.coerceIn(0, dur)
                             _audioProgress.value = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                            val visFresh = (System.currentTimeMillis() - lastVisualizerCaptureMs) < 380L
+                            val visBars = latestVisualizerBars
+                            _waveformLevels.value = if (visFresh && visBars != null) {
+                                visBars
+                            } else {
+                                computeWaveformBarsForState(
+                                    status = QuranPlaybackStatus.PLAYING,
+                                    positionMs = pos,
+                                    barCount = WAVEFORM_BAR_COUNT
+                                )
+                            }
+                        } else if (_quranPlaybackStatus.value == QuranPlaybackStatus.PAUSED) {
+                            _waveformLevels.value = computeWaveformBarsForState(
+                                status = QuranPlaybackStatus.PAUSED,
+                                positionMs = 0,
+                                barCount = WAVEFORM_BAR_COUNT
+                            )
                         }
                     } catch (_: Exception) {
                     }
@@ -799,6 +950,9 @@ class SoundEngine(context: Context) {
         val token = System.currentTimeMillis()
         activePlaylistToken = token
         _audioProgress.value = 0f
+        _playbackError.value = null
+        _quranPlaybackStatus.value = QuranPlaybackStatus.LOADING
+        _waveformLevels.value = computeWaveformBarsForState(QuranPlaybackStatus.LOADING, 0, WAVEFORM_BAR_COUNT)
         _isAudioStreaming.value = true
         playQueueStep(
             urls = resolved,
@@ -821,8 +975,11 @@ class SoundEngine(context: Context) {
         onErrorFallback: (Int) -> Unit
     ) {
         if (activePlaylistToken != token || index !in urls.indices) {
+            releaseVisualizer()
             _isAudioStreaming.value = false
             _audioProgress.value = 0f
+            _quranPlaybackStatus.value = QuranPlaybackStatus.COMPLETED
+            _waveformLevels.value = List(WAVEFORM_BAR_COUNT) { 0f }
             abandonFocus()
             onQueueFinished()
             return
@@ -895,11 +1052,14 @@ class SoundEngine(context: Context) {
                     )
                 } else {
                     try { chainedNextPlayer?.release() } catch (_: Exception) {}
+                    releaseVisualizer()
                     mediaPlayer = null
                     nextPreparedPlayer = null
                     nextPreparedUrl = null
                     _isAudioStreaming.value = false
                     _audioProgress.value = 1f
+                    _quranPlaybackStatus.value = QuranPlaybackStatus.COMPLETED
+                    _waveformLevels.value = List(WAVEFORM_BAR_COUNT) { 0f }
                     abandonFocus()
                     onQueueFinished()
                 }
@@ -910,16 +1070,23 @@ class SoundEngine(context: Context) {
             mediaPlayer = preloadedPlayer
             _isAudioStreaming.value = true
             _audioProgress.value = 0f
+            _playbackError.value = null
+            _quranPlaybackStatus.value = QuranPlaybackStatus.PLAYING
             try {
                 if (!preloadedPlayer.isPlaying) {
                     preloadedPlayer.start()
                 }
+                attachVisualizerSafely(preloadedPlayer.audioSessionId)
             } catch (_: Exception) {}
             onTrackStarted(index)
             startProgressTracker(token)
             preloadedPlayer.setOnErrorListener { _, _, _ ->
                 if (activePlaylistToken == token) {
+                    releaseVisualizer()
                     _isAudioStreaming.value = false
+                    _quranPlaybackStatus.value = QuranPlaybackStatus.ERROR
+                    _playbackError.value = "تعذّر تشغيل التلاوة الصوتية حالياً. تحقّق من الاتصال بالإنترنت ثم أعد المحاولة."
+                    _waveformLevels.value = List(WAVEFORM_BAR_COUNT) { 0f }
                     abandonFocus()
                     onErrorFallback(index)
                 }
@@ -930,6 +1097,7 @@ class SoundEngine(context: Context) {
         }
 
         try {
+            _quranPlaybackStatus.value = QuranPlaybackStatus.LOADING
             val player = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -945,13 +1113,21 @@ class SoundEngine(context: Context) {
                     }
                     it.start()
                     _audioProgress.value = 0f
+                    _playbackError.value = null
+                    _isAudioStreaming.value = true
+                    _quranPlaybackStatus.value = QuranPlaybackStatus.PLAYING
+                    attachVisualizerSafely(it.audioSessionId)
                     onTrackStarted(index)
                     startProgressTracker(token)
                     attachCompletionAndPreloadNext(it)
                 }
                 setOnErrorListener { _, _, _ ->
                     if (activePlaylistToken == token) {
+                        releaseVisualizer()
                         _isAudioStreaming.value = false
+                        _quranPlaybackStatus.value = QuranPlaybackStatus.ERROR
+                        _playbackError.value = "تعذّر تحميل التلاوة الصوتية حالياً. تحقّق من الاتصال بالإنترنت ثم أعد المحاولة."
+                        _waveformLevels.value = List(WAVEFORM_BAR_COUNT) { 0f }
                         abandonFocus()
                         onErrorFallback(index)
                     }
@@ -962,7 +1138,11 @@ class SoundEngine(context: Context) {
             mediaPlayer = player
         } catch (e: Exception) {
             Log.w(TAG, "Queue MediaPlayer failed for $currentUrl", e)
+            releaseVisualizer()
             _isAudioStreaming.value = false
+            _quranPlaybackStatus.value = QuranPlaybackStatus.ERROR
+            _playbackError.value = "تعذّر تشغيل التلاوة الصوتية حالياً. تحقّق من الاتصال بالإنترنت ثم أعد المحاولة."
+            _waveformLevels.value = List(WAVEFORM_BAR_COUNT) { 0f }
             abandonFocus()
             onErrorFallback(index)
         }
@@ -992,6 +1172,8 @@ class SoundEngine(context: Context) {
         _audioProgress.value = 0f
         try {
             _isAudioStreaming.value = true
+            _playbackError.value = null
+            _quranPlaybackStatus.value = QuranPlaybackStatus.LOADING
             val player = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -1006,20 +1188,29 @@ class SoundEngine(context: Context) {
                         return@setOnPreparedListener
                     }
                     it.start()
+                    _quranPlaybackStatus.value = QuranPlaybackStatus.PLAYING
+                    attachVisualizerSafely(it.audioSessionId)
                     startProgressTracker(token)
                     onPrepared()
                 }
                 setOnCompletionListener {
                     if (activePlaylistToken == token) {
+                        releaseVisualizer()
                         _isAudioStreaming.value = false
                         _audioProgress.value = 1f
+                        _quranPlaybackStatus.value = QuranPlaybackStatus.COMPLETED
+                        _waveformLevels.value = List(WAVEFORM_BAR_COUNT) { 0f }
                         abandonFocus()
                         onComplete()
                     }
                 }
                 setOnErrorListener { _, _, _ ->
                     if (activePlaylistToken == token) {
+                        releaseVisualizer()
                         _isAudioStreaming.value = false
+                        _quranPlaybackStatus.value = QuranPlaybackStatus.ERROR
+                        _playbackError.value = "تعذّر تحميل التلاوة الصوتية حالياً."
+                        _waveformLevels.value = List(WAVEFORM_BAR_COUNT) { 0f }
                         abandonFocus()
                         onErrorFallback()
                     }
@@ -1030,7 +1221,11 @@ class SoundEngine(context: Context) {
             mediaPlayer = player
         } catch (e: Exception) {
             Log.w(TAG, "MediaPlayer failed for $resolved", e)
+            releaseVisualizer()
             _isAudioStreaming.value = false
+            _quranPlaybackStatus.value = QuranPlaybackStatus.ERROR
+            _playbackError.value = "تعذّر تشغيل التلاوة الصوتية حالياً."
+            _waveformLevels.value = List(WAVEFORM_BAR_COUNT) { 0f }
             abandonFocus()
             onErrorFallback()
         }
@@ -1041,7 +1236,10 @@ class SoundEngine(context: Context) {
             if (!byFocusLoss) wasStreamPausedByFocusLoss = false
             if (mediaPlayer?.isPlaying == true) {
                 mediaPlayer?.pause()
+                try { audioVisualizer?.enabled = false } catch (_: Throwable) {}
                 _isAudioStreaming.value = false
+                _quranPlaybackStatus.value = QuranPlaybackStatus.PAUSED
+                _waveformLevels.value = computeWaveformBarsForState(QuranPlaybackStatus.PAUSED, 0, WAVEFORM_BAR_COUNT)
             }
         } catch (_: Exception) {
         }
@@ -1057,7 +1255,16 @@ class SoundEngine(context: Context) {
                     focusGain = AudioManager.AUDIOFOCUS_GAIN
                 )
                 mp.start()
+                try {
+                    if (audioVisualizer != null) {
+                        audioVisualizer?.enabled = true
+                    } else {
+                        attachVisualizerSafely(mp.audioSessionId)
+                    }
+                } catch (_: Throwable) {}
                 _isAudioStreaming.value = true
+                _playbackError.value = null
+                _quranPlaybackStatus.value = QuranPlaybackStatus.PLAYING
             }
         } catch (_: Exception) {
         }
@@ -1068,6 +1275,7 @@ class SoundEngine(context: Context) {
         wasStreamPausedByFocusLoss = false
         progressJob?.cancel()
         progressJob = null
+        releaseVisualizer()
         try { mediaPlayer?.setNextMediaPlayer(null) } catch (_: Exception) {}
         try { mediaPlayer?.stop() } catch (_: Exception) {}
         try { mediaPlayer?.release() } catch (_: Exception) {}
@@ -1077,6 +1285,9 @@ class SoundEngine(context: Context) {
         nextPreparedUrl = null
         _isAudioStreaming.value = false
         _audioProgress.value = 0f
+        _playbackError.value = null
+        _quranPlaybackStatus.value = QuranPlaybackStatus.IDLE
+        _waveformLevels.value = List(WAVEFORM_BAR_COUNT) { 0f }
         if (!_isSpeaking.value && !_isRecording.value) {
             abandonFocus()
         }
@@ -1182,11 +1393,14 @@ class SoundEngine(context: Context) {
     }
 
     fun release() {
+        released = true
+        mainHandler.removeCallbacks(initTtsRunnable)
         stopVoiceRecording(discard = true)
         stopAudioStream()
         stopSpeaking()
         abandonFocus()
         try { tts?.shutdown() } catch (_: Exception) {}
+        tts = null
     }
 
     companion object {
@@ -1336,6 +1550,77 @@ class SoundEngine(context: Context) {
                 p < 0.85f -> if (isFajr) "حَيَّ عَلَى الْفَلَاحِ • الصَّلَاةُ خَيْرٌ مِنَ النَّوْمِ" else "حَيَّ عَلَى الْفَلَاحِ"
                 p < 0.94f -> "اللَّهُ أَكْبَرُ، اللَّهُ أَكْبَرُ"
                 else -> "لَا إِلَٰهَ إِلَّا اللَّهُ"
+            }
+        }
+
+        const val WAVEFORM_BAR_COUNT = 25
+
+        fun computeWaveformBarsFromFft(
+            fft: ByteArray,
+            barCount: Int = WAVEFORM_BAR_COUNT
+        ): List<Float> {
+            if (barCount <= 0) return emptyList()
+            if (fft.size < 4) return List(barCount) { 0f }
+            val half = barCount / 2
+            val usableBins = ((fft.size / 2) - 1).coerceAtLeast(1)
+            val magnitudes = FloatArray(half + 1)
+            for (i in magnitudes.indices) {
+                val binIdx = (1 + (i * usableBins) / (half + 1).coerceAtLeast(1))
+                    .coerceIn(1, usableBins)
+                val re = fft[binIdx * 2].toFloat()
+                val im = fft.getOrNull(binIdx * 2 + 1)?.toFloat() ?: 0f
+                val mag = (hypot(re, im) / 96f).coerceIn(0f, 1f)
+                val centerBias = 1f - (i.toFloat() / (half + 1).coerceAtLeast(1)) * 0.45f
+                magnitudes[i] = (mag * centerBias).coerceIn(0.05f, 1f)
+            }
+            return List(barCount) { idx ->
+                val distFromCenter = abs(idx - half).coerceIn(0, half)
+                magnitudes[distFromCenter]
+            }
+        }
+
+        fun computeWaveformBarsFromPcm(
+            pcm: ByteArray,
+            barCount: Int = WAVEFORM_BAR_COUNT
+        ): List<Float> {
+            if (barCount <= 0) return emptyList()
+            if (pcm.isEmpty()) return List(barCount) { 0f }
+            val step = (pcm.size / barCount).coerceAtLeast(1)
+            val half = barCount / 2
+            return List(barCount) { idx ->
+                val raw = pcm[(idx * step).coerceAtMost(pcm.lastIndex)].toInt() and 0xFF
+                val norm = (abs(raw - 128) / 100f).coerceIn(0f, 1f)
+                val centerWeight = 1f - (abs(idx - half).toFloat() / (half + 1).coerceAtLeast(1)) * 0.55f
+                (norm * centerWeight).coerceIn(0.05f, 1f)
+            }
+        }
+
+        fun computeWaveformBarsForState(
+            status: QuranPlaybackStatus,
+            positionMs: Int,
+            barCount: Int = WAVEFORM_BAR_COUNT
+        ): List<Float> {
+            if (barCount <= 0) return emptyList()
+            return when (status) {
+                QuranPlaybackStatus.IDLE,
+                QuranPlaybackStatus.COMPLETED,
+                QuranPlaybackStatus.ERROR -> List(barCount) { 0f }
+                QuranPlaybackStatus.LOADING -> List(barCount) { 0.05f }
+                QuranPlaybackStatus.PAUSED -> List(barCount) { 0.08f }
+                QuranPlaybackStatus.PLAYING -> {
+                    val half = barCount / 2
+                    val t = (positionMs.coerceAtLeast(0) / 140f)
+                    List(barCount) { idx ->
+                        val dist = abs(idx - half)
+                        val envelope = 1f - (dist.toFloat() / (half + 1.2f)) * 0.72f
+                        val harmonic = (
+                            0.55f +
+                                0.30f * sin(t + dist * 0.65f) +
+                                0.15f * sin(t * 1.7f - idx * 0.42f)
+                            ).coerceIn(0.22f, 1f)
+                        (envelope * harmonic).coerceIn(0.08f, 1f)
+                    }
+                }
             }
         }
     }

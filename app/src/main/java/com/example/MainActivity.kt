@@ -64,8 +64,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -83,6 +87,7 @@ import com.example.data.QuranNetworkRepository
 import com.example.data.SoundEngine
 import com.example.data.UpdateCheckResult
 import com.example.data.UserRepository
+import com.example.data.VisualTafsirQuotaManager
 import com.example.model.AppSection
 import com.example.model.HighlightColor
 import com.example.model.SavedCategory
@@ -121,7 +126,9 @@ import com.example.viewmodel.AiTaskState
 import com.example.viewmodel.DataUiState
 import com.example.viewmodel.IslamicAiViewModel
 import com.example.viewmodel.MainUserViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val ROUTE_HOME = "home"
 private const val ROUTE_SETTINGS = "settings"
@@ -130,10 +137,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Initialize offline Quran & Tafsir disk cache plus App Check before ViewModels/Compose
-        QuranNetworkRepository.initCache(applicationContext)
-        configureAppCheck(this, intent)
         enableEdgeToEdge()
+        QuranNetworkRepository.initCache(applicationContext)
+        lifecycleScope.launch(Dispatchers.IO) {
+            configureAppCheck(applicationContext, intent)
+        }
 
         setContent {
             AldeenAlIslamiTheme {
@@ -146,8 +154,23 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppNavigation() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val soundEngine = remember { SoundEngine(context.applicationContext) }
     val networkMonitor = remember { NetworkMonitor(context.applicationContext) }
+    val coroutineScope = rememberCoroutineScope()
+    DisposableEffect(lifecycleOwner, networkMonitor) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                coroutineScope.launch(Dispatchers.IO) {
+                    networkMonitor.isNetworkInterfaceConnected()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     DisposableEffect(soundEngine, networkMonitor) {
         onDispose {
             soundEngine.release()
@@ -170,10 +193,12 @@ fun AppNavigation() {
     val aiVm: IslamicAiViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
                 IslamicAiViewModel(
                     aiRepository = AiIslamicRepository(),
                     soundEngine = soundEngine,
-                    networkMonitor = networkMonitor
+                    networkMonitor = networkMonitor,
+                    visualTafsirQuotaManager = VisualTafsirQuotaManager(app)
                 )
             }
         }
@@ -187,14 +212,10 @@ fun AppNavigation() {
     val isSpeaking by soundEngine.isSpeaking.collectAsStateWithLifecycle()
     val statusFeedback by userVm.statusFeedback.collectAsStateWithLifecycle()
     val prayerWakeAlert by userVm.showPrayerWakeAlert.collectAsStateWithLifecycle()
-    val googleSession by userVm.googleSession.collectAsStateWithLifecycle()
-    val isAuthBusy by userVm.isAuthBusy.collectAsStateWithLifecycle()
-    val authNotice by userVm.authNotice.collectAsStateWithLifecycle()
     val downloadedAdhanIds by userVm.downloadedAdhanIds.collectAsStateWithLifecycle()
     val downloadingAdhanId by userVm.downloadingAdhanId.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
     var pendingGitHubUpdate by remember { mutableStateOf<GitHubReleaseUpdate?>(null) }
 
     LaunchedEffect(statusFeedback) {
@@ -206,15 +227,19 @@ fun AppNavigation() {
     }
 
     LaunchedEffect(Unit) {
-        QuranNetworkRepository.initCache(context.applicationContext)
-        userVm.attemptSilentGoogleSignIn(context)
-        if (GitHubUpdateManager.isAutoCheckEnabled(context)) {
+        val release = withContext(Dispatchers.IO) {
+            if (!GitHubUpdateManager.isAutoCheckEnabled(context)) return@withContext null
             val check = GitHubUpdateManager.checkLatestRelease(context)
             if (check is UpdateCheckResult.UpdateAvailable &&
                 !GitHubUpdateManager.wasTagSkipped(context, check.release.tagName)
             ) {
-                pendingGitHubUpdate = check.release
+                check.release
+            } else {
+                null
             }
+        }
+        if (release != null) {
+            pendingGitHubUpdate = release
         }
     }
 
@@ -273,11 +298,6 @@ fun AppNavigation() {
             val profile = pState.data
             if (profile == null || !profile.onboardingCompleted) {
                 FirstTimeOnboardingScreen(
-                    googleSession = googleSession,
-                    isAuthBusy = isAuthBusy,
-                    authNotice = authNotice,
-                    onSignInGoogle = { userVm.signInWithGoogle(context) },
-                    onDismissAuthNotice = { userVm.clearAuthNotice() },
                     onComplete = { name, gender, city, nPrayer, nDaily, nDhikr ->
                         userVm.saveOnboardingAndProfile(
                             displayName = name,
@@ -339,14 +359,7 @@ fun AppNavigation() {
                                 profile = profile,
                                 savedItems = savedItems,
                                 bookmarks = bookmarks,
-                                googleSession = googleSession,
-                                isAuthBusy = isAuthBusy,
-                                authNotice = authNotice,
                                 soundEngine = soundEngine,
-                                onSignInGoogle = { userVm.signInWithGoogle(context) },
-                                onSwitchGoogleAccount = { userVm.switchGoogleAccount(context) },
-                                onSignOutGoogle = { userVm.signOutGoogle(context) },
-                                onDismissAuthNotice = { userVm.clearAuthNotice() },
                                 onDeleteSavedItem = { userVm.deleteSavedItem(it) },
                                 onDeleteBookmark = { s, a -> userVm.deleteQuranBookmark(s, a) },
                                 onOpenSurahAyah = { sNum ->
@@ -373,6 +386,7 @@ fun AppNavigation() {
                                 isPrayerGuidanceStreaming = isGuidanceStreaming,
                                 prayerGuidanceError = guidanceErr,
                                 networkStatus = networkStatus,
+                                onRetryNetworkCheck = { networkMonitor.isNetworkInterfaceConnected() },
                                 onAskPrayerGuidance = { q, ctx ->
                                     aiVm.askPrayerGuidance(q, ctx, profile.displayName, gender)
                                 },
@@ -396,6 +410,9 @@ fun AppNavigation() {
                             val playingKey by userVm.playingAyahKey.collectAsStateWithLifecycle()
                             val audioProgress by userVm.audioProgress.collectAsStateWithLifecycle()
                             val isAudioStreaming by userVm.isAudioStreaming.collectAsStateWithLifecycle()
+                            val playbackStatus by userVm.quranPlaybackStatus.collectAsStateWithLifecycle()
+                            val playbackError by userVm.playbackError.collectAsStateWithLifecycle()
+                            val waveformLevels by userVm.waveformLevels.collectAsStateWithLifecycle()
 
                             QuranScreen(
                                 profile = profile,
@@ -406,6 +423,9 @@ fun AppNavigation() {
                                 playingAyahKey = playingKey,
                                 audioProgress = audioProgress,
                                 isAudioStreaming = isAudioStreaming,
+                                playbackStatus = playbackStatus,
+                                playbackError = playbackError,
+                                waveformLevels = waveformLevels,
                                 onSelectSurah = { userVm.loadSurah(it) },
                                 onUpdateDisplayPrefs = { fontStyle, sizeSp, reciterId, readMode ->
                                     userVm.updateQuranDisplayPrefs(fontStyle, sizeSp, reciterId, readMode)
@@ -450,6 +470,7 @@ fun AppNavigation() {
                         composable(AppSection.VISUAL_TAFSIR.route) {
                             val ayahs by userVm.surahAyahs.collectAsStateWithLifecycle()
                             val tafsirState by aiVm.visualTafsirState.collectAsStateWithLifecycle()
+                            val quotaStatus by aiVm.visualTafsirQuotaStatus.collectAsStateWithLifecycle()
                             val rawSurahTafsirState by aiVm.surahTafsirState.collectAsStateWithLifecycle()
                             val mappedSurahTafsirState: AiTaskState<List<TafsirEntry>> = remember(rawSurahTafsirState) {
                                 when (val st = rawSurahTafsirState) {
@@ -471,6 +492,7 @@ fun AppNavigation() {
                                 ayahsForSurah = ayahs,
                                 profile = profile,
                                 visualTafsirState = tafsirState,
+                                visualTafsirQuotaStatus = quotaStatus,
                                 surahTafsirState = mappedSurahTafsirState,
                                 soundEngine = soundEngine,
                                 gender = gender,
@@ -479,6 +501,8 @@ fun AppNavigation() {
                                     userVm.loadSurah(s)
                                 },
                                 onLoadRealTafsir = { sNum -> aiVm.loadRealSurahTafsir(sNum) },
+                                onGenerateDailyVisualTafsir = { aiVm.generateDailyVisualTafsir() },
+                                onRefreshQuota = { aiVm.refreshVisualTafsirQuota() },
                                 onRequestVisualTafsir = { mode, name, sNum, aNum, ayahsList ->
                                     aiVm.loadVisualTafsir(mode, name, sNum, aNum, ayahsList)
                                 },
@@ -519,6 +543,7 @@ fun AppNavigation() {
                                 recitationState = recState,
                                 soundEngine = soundEngine,
                                 networkStatus = networkStatus,
+                                onRetryNetworkCheck = { networkMonitor.isNetworkInterfaceConnected() },
                                 userName = profile.displayName,
                                 gender = gender,
                                 onSelectSurah = { userVm.loadSurah(it) },
@@ -574,6 +599,7 @@ fun AppNavigation() {
                                 gender = gender,
                                 voiceCoachState = vCoachState,
                                 networkStatus = networkStatus,
+                                onRetryNetworkCheck = { networkMonitor.isNetworkInterfaceConnected() },
                                 onAskVoiceCoach = { q, sName, aNum, lastFb ->
                                     aiVm.askVoiceCoach(q, sName, aNum, lastFb, profile.displayName, gender)
                                 },
@@ -663,6 +689,7 @@ fun AppNavigation() {
                                 soundEngine = soundEngine,
                                 gender = gender,
                                 networkStatus = networkStatus,
+                                onRetryNetworkCheck = { networkMonitor.isNetworkInterfaceConnected() },
                                 onSendQuestion = { q ->
                                     aiVm.sendSheikhQuestion(q, profile.displayName, gender)
                                 },
@@ -686,6 +713,7 @@ fun AppNavigation() {
                                 soundEngine = soundEngine,
                                 gender = gender,
                                 networkStatus = networkStatus,
+                                onRetryNetworkCheck = { networkMonitor.isNetworkInterfaceConnected() },
                                 onQueryHadithAi = { aiVm.queryHadith(it) },
                                 onSpeakHadith = { txt -> soundEngine.speakArabic(txt, gender) },
                                 onSaveHadith = { title, content, ref ->
@@ -707,6 +735,7 @@ fun AppNavigation() {
                                 offlineSemanticResult = offlineSemanticDua,
                                 gender = gender,
                                 networkStatus = networkStatus,
+                                onRetryNetworkCheck = { networkMonitor.isNetworkInterfaceConnected() },
                                 onFindDuas = { need ->
                                     aiVm.findDuasForNeed(need, profile.displayName, gender)
                                 },
@@ -735,6 +764,7 @@ fun AppNavigation() {
                                 gender = gender,
                                 growthCoachState = coachState,
                                 networkStatus = networkStatus,
+                                onRetryNetworkCheck = { networkMonitor.isNetworkInterfaceConnected() },
                                 onStartPlanning = { goals ->
                                     aiVm.startDailyPlanning(goals, profile.displayName, gender)
                                 },
@@ -816,10 +846,11 @@ fun AppNavigation() {
                                     }
                                 }
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_bg_prayer_mihrab),
+                            com.example.ui.screens.AsyncDrawableImage(
+                                drawableRes = R.drawable.img_bg_prayer_mihrab,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
+                                targetMaxDimPx = 1080,
                                 modifier = Modifier.fillMaxSize()
                             )
                             Box(

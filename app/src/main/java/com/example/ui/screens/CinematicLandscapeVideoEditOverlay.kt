@@ -340,10 +340,11 @@ private fun LandscapeRotationGateScreen(
     )
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Image(
-            painter = painterResource(id = R.drawable.img_nature_dawn_sky),
+        AsyncDrawableImage(
+            drawableRes = R.drawable.img_nature_dawn_sky,
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            targetMaxDimPx = 1080,
             modifier = Modifier.fillMaxSize()
         )
         Box(
@@ -581,10 +582,11 @@ private fun FullScreenNatureVideoEditStage(
             animationSpec = tween(durationMillis = 1100),
             label = "natureCrossfade"
         ) { frameRes ->
-            Image(
-                painter = painterResource(id = frameRes),
+            AsyncDrawableImage(
+                drawableRes = frameRes,
                 contentDescription = headerTitle,
                 contentScale = ContentScale.Crop,
+                targetMaxDimPx = 1280,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {

@@ -106,6 +106,7 @@ fun DuaScreen(
     offlineSemanticResult: OfflineSemanticSearchResult? = null,
     gender: UserGender = UserGender.MALE,
     networkStatus: NetworkStatus? = null,
+    onRetryNetworkCheck: (() -> Unit)? = null,
     onFindDuas: (String) -> Unit,
     onRequestPreferredTimings: () -> Unit,
     onSpeakDua: (String) -> Unit,
@@ -289,7 +290,10 @@ fun DuaScreen(
                     }
                     if (networkStatus != null) {
                         item {
-                            ConnectivityNoticeBanner(networkStatus = networkStatus)
+                            ConnectivityNoticeBanner(
+                                networkStatus = networkStatus,
+                                onRetryCheck = onRetryNetworkCheck
+                            )
                         }
                     }
                 } else {
@@ -523,7 +527,7 @@ fun DuaScreen(
 
                 item {
                     ZoomableIllustrationCard(
-                        drawableRes = R.drawable.img_illust_daily_reflection_1797073696050,
+                        drawableRes = R.drawable.img_illust_dua_hands,
                         title = "آداب الدعاء وأوقات الإجابة",
                         caption = "استقبل القبلة وارفع يديك بخشوع، وابدأ بالحمد والصلاة على النبي ﷺ خاصة في الثلث الأخير من الليل وبين الأذان والإقامة.",
                         accentColor = BrightGold
@@ -679,6 +683,7 @@ fun DailyGrowthScreen(
     gender: UserGender = UserGender.MALE,
     growthCoachState: AiTaskState<String> = AiTaskState.Idle,
     networkStatus: NetworkStatus? = null,
+    onRetryNetworkCheck: (() -> Unit)? = null,
     onStartPlanning: (String) -> Unit,
     onBuildSchedule: (String) -> Unit,
     onSaveSchedule: (String, String, List<String>) -> Unit,
@@ -730,7 +735,8 @@ fun DailyGrowthScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 12.dp)
+                    .testTag("daily_growth_list"),
                 contentPadding = PaddingValues(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -910,8 +916,15 @@ fun DailyGrowthScreen(
                                     icon = Icons.AutoMirrored.Filled.MenuBook,
                                     title = "الورد والمعرفة",
                                     detail = "صفحتان قرآن + أذكار الصباح والمساء + معلومة يومية",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {}
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("growth_wird_card"),
+                                    onClick = {
+                                        val wirdPlan = "قراءة صفحتين من القرآن الكريم + أذكار الصباح والمساء + تعلم معلومة دينية موثقة"
+                                        goalsInput = wirdPlan
+                                        answersMap.clear()
+                                        onStartPlanning(wirdPlan)
+                                    }
                                 )
                             }
                         }
@@ -1100,7 +1113,10 @@ fun DailyGrowthScreen(
                 if (activeTab == 0) {
                     if (networkStatus != null) {
                         item {
-                            ConnectivityNoticeBanner(networkStatus = networkStatus)
+                            ConnectivityNoticeBanner(
+                                networkStatus = networkStatus,
+                                onRetryCheck = onRetryNetworkCheck
+                            )
                         }
                     }
                     item {
@@ -1246,7 +1262,7 @@ fun DailyGrowthScreen(
 
                 item {
                     ZoomableIllustrationCard(
-                        drawableRes = R.drawable.img_illust_prayer_steps_1797073694429,
+                        drawableRes = R.drawable.img_nature_dawn_sky,
                         title = "البركة في تنظيم اليوم حول الصلوات",
                         caption = "ربط أوقات العمل والعبادة بمحطات الصلوات الخمس يزيد الإنتاجية والهدوء.",
                         accentColor = BrightGold

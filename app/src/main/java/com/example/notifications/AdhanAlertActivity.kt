@@ -159,10 +159,11 @@ fun AdhanLockscreenContent(
                 }
             }
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_bg_prayer_mihrab),
+        com.example.ui.screens.AsyncDrawableImage(
+            drawableRes = R.drawable.img_bg_prayer_mihrab,
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            targetMaxDimPx = 1080,
             modifier = Modifier.fillMaxSize()
         )
         Box(
